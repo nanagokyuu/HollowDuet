@@ -1,0 +1,10 @@
+/.idea
+/Source/bin
+/Source/obj
+/Source/LocalConfig.props
+/tools/*/bin
+/tools/*/obj
+/UnityCompat/bin
+/UnityCompat/obj
+/local-refs
+/HollowKnightPath.props

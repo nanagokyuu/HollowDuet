@@ -1,0 +1,39 @@
+name: Auto-Merge Pull Requests
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge pull request directly
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json mergeable,mergeStateStatus --jq '.mergeable + ":" + .mergeStateStatus')
+            echo "Attempt $attempt: merge state = $state"
+            case "$state" in
+              MERGEABLE:*)
+                gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --merge
+                exit 0
+                ;;
+              CONFLICTING:*)
+                echo "PR #$PR_NUMBER has merge conflicts and cannot be merged automatically."
+                exit 0
+                ;;
+              *)
+                sleep 3
+                ;;
+            esac
+          done
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --merge

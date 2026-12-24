@@ -1,0 +1,27 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vs/
+*.user
+*.suo
+
+# Build outputs
+bin/
+obj/
+**/bin/
+**/obj/
+*.pdb
+
+# Local game backups, vendor archives, and copyrighted game DLL references
+backups/
+vendor/
+repos/HollowConnect/vendor/references/
+repos/HollowConnect/vendor/references-unity6/
+repos/HollowConnect/artifacts/
+repos/HornetInHallownest/ci-refs/
+repos/HornetInHallownest/local-refs/
+repos/HornetInHallownest/HollowKnightPath.props
+
+# Staged binary bundles (build locally or download from Releases)
+dist/hk1578/Mods/

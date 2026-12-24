@@ -1,0 +1,187 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Condition="Exists('../HollowKnightPath.props')" Project="../HollowKnightPath.props"/>
+    <Import Project="../HollowKnight.TargetFrameworks.props"/>
+
+    <PropertyGroup>
+        <!-- -p:CheckSilksongCompat=true also compiles against each SilksongCompatVersion -->
+        <SilksongVersion Condition="'$(SilksongVersion)' == ''">1.1.33404</SilksongVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <SilksongCompatVersion Include="1.0.30000"/>
+    </ItemGroup>
+
+    <PropertyGroup>
+        <!-- One assembly per game version, see HollowKnight.TargetFrameworks.props -->
+        <TargetFrameworks>hk1512620;hk1578</TargetFrameworks>
+        <AssemblyTitle>HornetInHallownest</AssemblyTitle>
+        <Version>0.7.1</Version>
+        <DebugType>portable</DebugType>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <!-- Unity 2020 lacks UnityEngine.Object's nullability annotations -->
+        <Nullable Condition="'$(TargetFramework)' == 'hk1578'">annotations</Nullable>
+        <EnableNETAnalyzers>True</EnableNETAnalyzers>
+        <AnalysisMode>recommended</AnalysisMode>
+        <!-- Allow using publicized gamelibes. Seems like the .props from GameLibs don't get applied when setting framework in HollowKnightPath.props -->
+        <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+
+        <RestorePackagesWithLockFile>True</RestorePackagesWithLockFile>
+        <RestoreLockedMode Condition="'$(CI)' == 'true'">True</RestoreLockedMode>
+
+        <!-- Game path, default steam location. Override in HollowKnightPath.props -->
+        <GamePath Condition="'$(GamePath)' == '' And '$(OS)' == 'Windows_NT'">C:/Program Files (x86)/Steam/steamapps/common/Hollow Knight</GamePath>
+        <GamePath Condition="'$(GamePath)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam/steamapps/common/Hollow Knight</GamePath>
+        <GamePath Condition="'$(GamePath)' == ''">$(HOME)/.local/share/Steam/steamapps/common/Hollow Knight</GamePath>
+        <SilksongGamePath Condition="'$(SilksongGamePath)' == ''">$([MSBuild]::NormalizePath('$(GamePath)', '..', 'Hollow Knight Silksong'))</SilksongGamePath>
+
+        <!-- Managed directories -->
+        <SilksongManaged Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(SilksongGamePath)/Hollow Knight Silksong.app/Contents/Resources/Data/Managed</SilksongManaged>
+        <SilksongManaged Condition="'$(SilksongManaged)' == ''">$(SilksongGamePath)/Hollow Knight Silksong_Data/Managed</SilksongManaged>
+
+        <!-- Assembly references: Use full local-refs when present, otherwise fall back to committed stubs for CI -->
+        <CiRefs>$(MSBuildProjectDirectory)/../ci-refs/$(SilksongVersion)/$(TargetFramework)</CiRefs>
+        <LocalRefs Condition="'$(LocalRefs)' == ''">$(MSBuildProjectDirectory)/../local-refs/$(SilksongVersion)/$(TargetFramework)</LocalRefs>
+        <SilksongManaged Condition="!Exists('$(SilksongManaged)')">$(PkgSilksong_GameLibs)/ref/netstandard2.1</SilksongManaged>
+        <RefsDir Condition="'$(RefsDir)' == '' And Exists('$(LocalRefs)/Silksong.Assembly-CSharp.dll')">$(LocalRefs)</RefsDir>
+        <RefsDir Condition="'$(RefsDir)' == ''">$(CiRefs)</RefsDir>
+        <!-- Silksong-only assemblies referenced directly; HK 1.5.78 needs the downgraded copies from its refs -->
+        <SilksongDeps Condition="'$(TargetFramework)' == 'hk1578'">$(RefsDir)</SilksongDeps>
+        <SilksongDeps Condition="'$(SilksongDeps)' == ''">$(SilksongManaged)</SilksongDeps>
+
+        <!-- Shortens and anonymizes paths in debug symbols relative to the project directory. Breakpoints will not work, however. -->
+        <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=/</PathMap>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Unity.Analyzers" Version="1.26.0" PrivateAssets="all"/>
+        <PackageReference Include="unityscenerepacker" Version="5.4.1"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Reference Include="Silksong.Assembly-CSharp" Private="false" Aliases="Silksong">
+            <HintPath>$(RefsDir)/Silksong.Assembly-CSharp.dll</HintPath>
+        </Reference>
+        <Reference Include="Silksong.Assembly-CSharp-firstpass" Private="false" Aliases="Silksong">
+            <HintPath>$(RefsDir)/Silksong.Assembly-CSharp-firstpass.dll</HintPath>
+        </Reference>
+        <Reference Include="Silksong.PlayMaker" Private="false" Aliases="SilksongPM">
+            <HintPath>$(RefsDir)/Silksong.PlayMaker.dll</HintPath>
+        </Reference>
+        <Reference Include="Silksong.TeamCherry.Localization" Private="false" Aliases="SilksongLoc">
+            <HintPath>$(RefsDir)/Silksong.TeamCherry.Localization.dll</HintPath>
+        </Reference>
+        <Reference Include="Silksong.TeamCherry.NestedFadeGroup" Private="false" Aliases="SilksongFade">
+            <HintPath>$(RefsDir)/Silksong.TeamCherry.NestedFadeGroup.dll</HintPath>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(TargetFramework)' == 'hk1578'">
+        <!-- Optional dependency: only touched when the HKMP mod is loaded -->
+        <Reference Include="HKMP" Private="false">
+            <HintPath>$(MSBuildProjectDirectory)/../ci-refs/HKMP.dll</HintPath>
+        </Reference>
+    </ItemGroup>
+
+
+    <ItemGroup>
+        <!-- File source for the silksong assemblies referenced below. ExcludeAssets=compile to prevent duplicates -->
+        <PackageReference
+                Include="Silksong.GameLibs"
+                Version="[1.2.0-silksong1.0.30000]"
+                PrivateAssets="all"
+                ExcludeAssets="compile"
+                GeneratePathProperty="true"
+        />
+    </ItemGroup>
+
+    <PropertyGroup Condition="Exists('$(ManagedDir)')">
+        <ExcludeAssetsIfLocalReference>compile</ExcludeAssetsIfLocalReference>
+    </PropertyGroup>
+    <Target Name="ValidateManagedDir" BeforeTargets="BeforeBuild">
+        <Error Condition="'$(ManagedDir)' != '' And !Exists('$(ManagedDir)')" Text="ManagedDir '$(ManagedDir)' does not exist."/>
+    </Target>
+    <ItemGroup Condition="Exists('$(ManagedDir)')">
+        <LocalReferences Include="Assembly-CSharp;PlayMaker;Mono.Cecil;MonoMod.RuntimeDetour;MonoMod.Utils;Newtonsoft.Json"/>
+        <!-- Only shipped from 1.5.12620 on; 1.5.78 compiles tk2d into Assembly-CSharp. -->
+        <LocalReferences Include="TeamCherry.Localization;TeamCherry.NestedFadeGroup;TeamCherry.SharedUtils;TeamCherry.TK2D;System.ValueTuple" Condition="'$(TargetFramework)' == 'hk1512620'"/>
+        <LocalReferences Include="UnityEngine;UnityEngine.AnimationModule;UnityEngine.AssetBundleModule;UnityEngine.AudioModule;UnityEngine.CoreModule;UnityEngine.InputLegacyModule;UnityEngine.Physics2DModule;UnityEngine.ParticleSystemModule"/>
+        <Reference Include="@(LocalReferences->'$(ManagedDir)/%(Identity).dll')" Private="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Referenced directly from the silksong Managed dir, so that dotnet build works without relying on mod setup -->
+        <Reference Include="Newtonsoft.Json.UnityConverters" Private="false">
+            <HintPath>$(SilksongDeps)/Newtonsoft.Json.UnityConverters.dll</HintPath>
+        </Reference>
+        <Reference Include="Unity.Addressables" Private="false">
+            <HintPath>$(SilksongDeps)/Unity.Addressables.dll</HintPath>
+        </Reference>
+        <Reference Include="Unity.ResourceManager" Private="false">
+            <HintPath>$(SilksongDeps)/Unity.ResourceManager.dll</HintPath>
+        </Reference>
+    </ItemGroup>
+
+    <!-- Generate full local-refs/Silksong.*.dll from the Silksong install for local referencing, like the in-game setup -->
+    <Target Name="GenerateLocalRefs" DependsOnTargets="BuildUnityCompat">
+        <Error Condition="!Exists('$(SilksongManaged)')" Text="Silksong not found at $(SilksongManaged)"/>
+        <Error Condition="!Exists('$(ManagedDir)')" Text="Hollow Knight not found at $(ManagedDir)"/>
+        <PropertyGroup>
+            <ShimArg Condition="'$(TargetFramework)' == 'hk1578'">--shim &quot;@(UnityCompatAssembly)&quot;</ShimArg>
+        </PropertyGroup>
+        <Exec Command="dotnet run -c Release --project &quot;$(MSBuildProjectDirectory)/../tools/SilksongAssemblyBuilder&quot; -- --hk &quot;$(ManagedDir)&quot; --silksong &quot;$(SilksongManaged)&quot; --version $(SilksongVersion) $(ShimArg) --out &quot;$(LocalRefs)&quot;"/>
+    </Target>
+
+    <!-- HK 1.5.78: Build UnityCompat into mod's managed/ folder, which is installed in SilksongSetup -->
+    <Target Name="BuildUnityCompat" BeforeTargets="BeforeBuild" Condition="'$(TargetFramework)' == 'hk1578'">
+        <MSBuild Projects="../UnityCompat/UnityCompat.csproj" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" RemoveProperties="TargetFramework"/>
+        <MSBuild Projects="../UnityCompat/UnityCompat.csproj" Targets="Build" RemoveProperties="TargetFramework">
+            <Output TaskParameter="TargetOutputs" ItemName="UnityCompatAssembly"/>
+        </MSBuild>
+        <ItemGroup>
+            <ManagedInstallFile Include="@(UnityCompatAssembly)"/>
+            <Reference Include="@(UnityCompatAssembly)" Private="false"/>
+        </ItemGroup>
+    </Target>
+
+    <!-- A target, as the package's items are only defined after the project body -->
+    <Target Name="CollectRepackerFiles" BeforeTargets="CopyMod;CurateModPublish">
+        <ItemGroup>
+            <!-- next to the mod, where the bindings find their native library -->
+            <ModFile Include="@(UnitySceneRepackerFiles)" Condition="'%(Filename)' != 'UnitySceneRepacker.Addressables'"/>
+        </ItemGroup>
+    </Target>
+
+    <Target Name="BuildSilksongCompatVersions" AfterTargets="Build" Condition="'$(CheckSilksongCompat)' == 'true' And '$(SilksongCompatBuild)' != 'true'" Outputs="%(SilksongCompatVersion.Identity)">
+        <PropertyGroup>
+            <CompatDir>$(IntermediateOutputPath)silksong-%(SilksongCompatVersion.Identity)/</CompatDir>
+        </PropertyGroup>
+        <Message Importance="high" Text="compile check against Silksong %(SilksongCompatVersion.Identity)"/>
+        <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build"
+                 Properties="TargetFramework=$(TargetFramework);SilksongVersion=%(SilksongCompatVersion.Identity);SilksongCompatBuild=true;IntermediateOutputPath=$(CompatDir)obj/;OutputPath=$(CompatDir)bin/"/>
+    </Target>
+
+    <Target Name="CopyMod" AfterTargets="PostBuildEvent" Condition="'$(ModsDir)' != '' And Exists('$(ModsDir)') And '$(SilksongCompatBuild)' != 'true'">
+        <PropertyGroup>
+            <CopyDir>$(ModsDir)/HornetInHallownest</CopyDir>
+        </PropertyGroup>
+        <Message Importance="high" Text="copying $(TargetPath) to $(CopyDir) ..."/>
+        <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(CopyDir)" SkipUnchangedFiles="true"/>
+        <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(CopyDir)" SkipUnchangedFiles="true"/>
+        <Copy SourceFiles="@(ManagedInstallFile)" DestinationFolder="$(CopyDir)/managed" SkipUnchangedFiles="true"/>
+        <Copy SourceFiles="@(ModFile)" DestinationFolder="$(CopyDir)" SkipUnchangedFiles="true"/>
+    </Target>
+
+    <!-- Allowlist files for `dotnet publish` -->
+    <Target Name="CurateModPublish" AfterTargets="Publish">
+        <ItemGroup>
+            <PublishJunk Include="$(PublishDir)**/*"/>
+        </ItemGroup>
+        <Delete Files="@(PublishJunk)"/>
+        <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(PublishDir)"/>
+        <Copy SourceFiles="@(ManagedInstallFile)" DestinationFolder="$(PublishDir)/managed"/>
+        <Copy SourceFiles="@(ModFile)" DestinationFolder="$(PublishDir)"/>
+
+        <!-- create zip for distribution -->
+        <ZipDirectory SourceDirectory="$(PublishDir)" DestinationFile="$(MSBuildProjectDirectory)/bin/$(Configuration)/HornetInHallownest-$(HollowKnightVersionName).zip" Overwrite="true"/>
+    </Target>
+</Project>

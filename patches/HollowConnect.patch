@@ -1,0 +1,1262 @@
+diff --git a/Directory.Build.targets b/Directory.Build.targets
+index e342768..705ef08 100644
+--- a/Directory.Build.targets
++++ b/Directory.Build.targets
+@@ -2,6 +2,9 @@
+   <PropertyGroup>
+     <HollowGameAssembly Condition="'$(TargetFramework)' == 'net472' and '$(MSBuildProjectName)' != 'HollowConnect.Installer'">true</HollowGameAssembly>
+   </PropertyGroup>
++  <ItemGroup Condition="'$(TargetFramework)' == 'net472' and '$(HollowGameVersion)' != 'Unity6' and '$(OS)' != 'Windows_NT'">
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+   <PropertyGroup Condition="'$(HollowGameAssembly)' == 'true' and '$(HollowGameVersion)' == 'Unity6'">
+     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+     <FrameworkPathOverride>$(HollowReferences)</FrameworkPathOverride>
+diff --git a/src/HKMP/Animation/RemotePlayerVisuals.cs b/src/HKMP/Animation/RemotePlayerVisuals.cs
+index 57d68d5..a0cd675 100644
+--- a/src/HKMP/Animation/RemotePlayerVisuals.cs
++++ b/src/HKMP/Animation/RemotePlayerVisuals.cs
+@@ -35,6 +35,14 @@ internal static class RemotePlayerVisuals {
+             visual.UsesEffectSkin = applySkin;
+             if (applySkin) SkinApplier?.Invoke(obj, owner);
+         }
++        // Defense-in-depth: if local Hornet deactivated HeroController templates while an attack was active,
++        // ensure cloned remote Knight attack FSMs (e.g. damages_enemy for nails/Ooma) stay enabled.
++        if (obj != null && CoopContext.IsHornetActive?.Invoke() == true) {
++            foreach (var fsm in obj.GetComponentsInChildren<PlayMakerFSM>(true)) {
++                if (fsm != null && !fsm.enabled && (fsm.FsmName == "damages_enemy" || fsm.FsmName == "Control Collider"))
++                    fsm.enabled = true;
++            }
++        }
+         return obj;
+     }
+     internal static GameObject Instantiate(GameObject source) {
+diff --git a/src/HKMP/CoopContext.cs b/src/HKMP/CoopContext.cs
+index a93366d..47fe521 100644
+--- a/src/HKMP/CoopContext.cs
++++ b/src/HKMP/CoopContext.cs
+@@ -41,6 +41,24 @@ public static class CoopContext {
+     public static Action BossEncounter;
+     public static Action<int, UnityEngine.GameObject> BossDamage;
+     public static Func<string, bool> FinishRadianceIntro;
++    public static Func<UnityEngine.GameObject> ActiveLocalHero;
++    public static Func<bool> IsHornetActive;
++    public static Func<bool> IsHornetDead;
++    public static Func<UnityEngine.GameObject, bool> IsLocalHornetAttack;
++    public static Func<UnityEngine.GameObject, bool> IsLocalHornetNailHit;
++    public static Func<UnityEngine.Vector3, Action, bool> TryInterceptLocalHeroDeath;
++    public static Action<UnityEngine.Vector3> OnLocalHeroRevived;
++    public static Action<bool> SetLocalHeroHidden;
++    public static Action<ushort, bool> SetRemoteHeroHidden;
++    public static Action<UnityEngine.Vector3> OnLocalHeroWarped;
++    // 参数: (targetGo, damageDealt, attackType, direction, multiplier, magnitudeMultiplier, isExtraDamage) -> 是否已作为非权威客户端副本命中转发
++    public static Func<UnityEngine.GameObject, int, int, float, float, float, bool, bool> TryForwardClientEntityHit;
++    public static Func<bool> IsHornetControlReady;
++    public static Func<bool> IsHornetOnGround;
++    public static Action<bool> SetLocalHeroControlLocked;
++    public static Func<bool> IsCoopHeroSwitchBlocked;
++    public static Func<UnityEngine.GameObject, int, bool> TryApplyLocalExtraDamage;
++    public static Func<UnityEngine.Vector3?> ActiveLocalHeroGroundPosition;
+     public static void EnterScene(string scene) {
+         LocalScene = scene;
+         unchecked { LocalVisit++; }
+diff --git a/src/HKMP/Game/Client/Entity/BossDamageScaling.cs b/src/HKMP/Game/Client/Entity/BossDamageScaling.cs
+index ac2ef66..a76a726 100644
+--- a/src/HKMP/Game/Client/Entity/BossDamageScaling.cs
++++ b/src/HKMP/Game/Client/Entity/BossDamageScaling.cs
+@@ -55,13 +55,15 @@ internal static class BossDamageScaling {
+             observe(System.Math.Min(health.hp, damage), source);
+         return damage;
+     }
++    internal static int ApplyExtraDamageScaling(HealthManager health, int damage, GameObject source) =>
++        Observe(health, Scale(health, damage), source);
+     private static int AcceptedDamage(int damage, HealthManager health, HitInstance hit) {
+-        if (hit.AttackType == AttackTypes.Generic || hit.DamageDealt >= 9999) return damage;
+         // Native hit events, soul, impact effects and evasion still follow
+         // their normal path. Only the HP debit belongs to authority:
+         // subtracting again on a replica after its absolute snapshot arrives
+         // makes one local strike appear to damage the enemy twice.
+-        if (health != null && EntityReferences.IsReplica(health.gameObject)) return 0;
++        if (hit.DamageDealt < 9999 && health != null && EntityReferences.IsReplica(health.gameObject)) return 0;
++        if (hit.AttackType == AttackTypes.Generic || hit.DamageDealt >= 9999) return damage;
+         return Observe(health, Scale(health, damage), hit.Source);
+     }
+     private static void PatchHit(ILContext il) {
+diff --git a/src/HKMP/Game/Client/Entity/BossTargeting.cs b/src/HKMP/Game/Client/Entity/BossTargeting.cs
+index 17c2609..ad59000 100644
+--- a/src/HKMP/Game/Client/Entity/BossTargeting.cs
++++ b/src/HKMP/Game/Client/Entity/BossTargeting.cs
+@@ -83,27 +83,32 @@ internal static class BossTargeting {
+         }));
+     }
+ 
++    internal static bool IsLocalHero(GameObject go) {
++        if (go == null) return false;
++        if (HeroController.instance != null && go == HeroController.instance.gameObject) return true;
++        var active = CoopContext.ActiveLocalHero?.Invoke();
++        return active != null && go == active;
++    }
++
+     internal static GameObject Resolve(GameObject original, FsmStateAction action) {
+-        if (original != null && HeroController.instance != null && original == HeroController.instance.gameObject &&
+-            SharedEnemyTargeting.Allows(action?.Fsm?.GameObject))
++        if (IsLocalHero(original) && SharedEnemyTargeting.Allows(action?.Fsm?.GameObject))
+             return CoopContext.NearestEnemyTarget?.Invoke(action.Fsm.GameObject) ?? original;
+         var bomb = EntityReferences.Owner(action?.Fsm?.GameObject);
+-        if (!CoopContext.Resetting && original != null && HeroController.instance != null && original == HeroController.instance.gameObject &&
++        if (!CoopContext.Resetting && IsLocalHero(original) &&
+             bomb?.Type == EntityType.OomaCore && bomb.IsNativeAuthority && !EntityReferences.IsReplica(action.Fsm.GameObject)) {
+             var choice = BossTargetCommitment.Decode(bomb.BossTargetReceipt?.Value, CoopContext.BossTargetSession?.Invoke() ?? "", CoopContext.Epoch);
+             var hitter = CoopContext.BossTargetObject?.Invoke(choice.Player);
+             if (hitter != null) return hitter;
+         }
+         if (CoopContext.FlexibleBossTargetingOn?.Invoke() == true) {
+-            if (CoopContext.Resetting || original == null || HeroController.instance == null || original != HeroController.instance.gameObject) return original;
++            if (CoopContext.Resetting || !IsLocalHero(original)) return original;
+             var flexOwner = action?.Fsm?.GameObject;
+             var flexEntity = EntityReferences.Owner(flexOwner);
+             if (flexEntity == null || !flexEntity.IsNativeAuthority || !flexEntity.BossTargetScope || EntityReferences.IsReplica(flexOwner) ||
+                 EntityReferences.Entities == null || !EntityReferences.Entities.TryGetValue(flexEntity.Id, out var flexLive) || flexLive != flexEntity) return original;
+             return Target(flexEntity, false) ?? original;
+         }
+-        if (CoopContext.Resetting || CoopContext.LocalRescueDown?.Invoke() != true ||
+-            original == null || HeroController.instance == null || original != HeroController.instance.gameObject) return original;
++        if (CoopContext.Resetting || CoopContext.LocalRescueDown?.Invoke() != true || !IsLocalHero(original)) return original;
+         var owner = action?.Fsm?.GameObject;
+         var entity = EntityReferences.Owner(owner);
+         if (entity == null || !entity.IsNativeAuthority || !entity.BossTargetScope ||
+diff --git a/src/HKMP/Game/Client/Entity/Entity.cs b/src/HKMP/Game/Client/Entity/Entity.cs
+index 746494a..d4664ee 100644
+--- a/src/HKMP/Game/Client/Entity/Entity.cs
++++ b/src/HKMP/Game/Client/Entity/Entity.cs
+@@ -93,6 +93,7 @@ internal class Entity {
+     internal bool InheritedBossTarget;
+     internal string LastBossTargetReceipt;
+     internal BossTargetCommitment BossTargetChoice;
++    internal bool IsControlled => _isControlled;
+     internal bool IsNativeAuthority => !destroyed && _isSceneHostDetermined && !_isControlled;
+     internal BossRoarLock RoarLock { get; private set; }
+     private BossIntroCamera introCamera;
+diff --git a/src/HKMP/Game/Client/Entity/EntityReferences.cs b/src/HKMP/Game/Client/Entity/EntityReferences.cs
+index e9891f1..38af658 100644
+--- a/src/HKMP/Game/Client/Entity/EntityReferences.cs
++++ b/src/HKMP/Game/Client/Entity/EntityReferences.cs
+@@ -93,7 +93,7 @@ internal static class EntityReferences {
+     internal static string Capture(GameObject go) {
+         if (go == null) return "";
+         if (!go.scene.IsValid()) return "@local"; // Serialized prefab, retain the local asset reference.
+-        if (HeroController.instance != null && go == HeroController.instance.gameObject) return "hero";
++        if (BossTargeting.IsLocalHero(go)) return "hero";
+         if (PartsByObject.TryGetValue(go.GetInstanceID(), out var part))
+             return "e:" + part.Entity.Id + (part.Path.Length == 0 ? "" : "/" + part.Path);
+         var entity = Owner(go);
+@@ -106,7 +106,7 @@ internal static class EntityReferences {
+     }
+     internal static GameObject Resolve(string key, bool client) {
+         if (string.IsNullOrEmpty(key)) return null;
+-        if (key == "hero") return HeroController.instance?.gameObject;
++        if (key == "hero") return CoopContext.ActiveLocalHero?.Invoke() ?? HeroController.instance?.gameObject;
+         if (key.StartsWith("e:")) {
+             var slash = key.IndexOf('/');
+             if (!ulong.TryParse(slash < 0 ? key.Substring(2) : key.Substring(2, slash - 2), out var id) || Entities == null || !Entities.TryGetValue(id, out var e)) return null;
+diff --git a/src/HKMP/Networking/Client/DtlsClient.cs b/src/HKMP/Networking/Client/DtlsClient.cs
+index af4eec9..c4c9d2c 100644
+--- a/src/HKMP/Networking/Client/DtlsClient.cs
++++ b/src/HKMP/Networking/Client/DtlsClient.cs
+@@ -143,6 +143,11 @@ internal class DtlsClient {
+     /// <param name="cancellationToken">The cancellation token to cancel the loop.</param>
+     private void SocketReceiveLoop(Socket socket, ClientDatagramTransport datagram, CancellationToken cancellationToken) {
+         while (!cancellationToken.IsCancellationRequested) {
++            try {
++                if (!socket.Poll(50_000, SelectMode.SelectRead)) continue;
++            } catch (ObjectDisposedException) { break; }
++            catch (SocketException) { if (cancellationToken.IsCancellationRequested) break; continue; }
++            if (cancellationToken.IsCancellationRequested) break;
+             EndPoint endPoint = new IPEndPoint(IPAddress.Any, 0);
+             
+             var numReceived = 0;
+diff --git a/src/HKMP/Networking/Server/DtlsServer.cs b/src/HKMP/Networking/Server/DtlsServer.cs
+index 5d69a8a..d0fe78f 100644
+--- a/src/HKMP/Networking/Server/DtlsServer.cs
++++ b/src/HKMP/Networking/Server/DtlsServer.cs
+@@ -68,6 +68,11 @@ internal class DtlsServer {
+ 
+     private void SocketReceiveLoop(Socket listener, ServerTlsServer identity, CancellationToken token) {
+         while (!token.IsCancellationRequested) {
++            try {
++                if (!listener.Poll(50_000, SelectMode.SelectRead)) continue;
++            } catch (ObjectDisposedException) { break; }
++            catch (SocketException) { if (token.IsCancellationRequested) break; continue; }
++            if (token.IsCancellationRequested) break;
+             EndPoint endpoint = new IPEndPoint(IPAddress.Any, 0);
+             var buffer = new byte[MaxPacketSize];
+             int count;
+diff --git a/src/HKMP/Networking/Server/NetServer.cs b/src/HKMP/Networking/Server/NetServer.cs
+index b020bdd..b563444 100644
+--- a/src/HKMP/Networking/Server/NetServer.cs
++++ b/src/HKMP/Networking/Server/NetServer.cs
+@@ -44,11 +44,22 @@ internal class NetServer : INetServer {
+     private readonly ConcurrentDictionary<ushort, NetServerClient> _clientsById;
+ 
+     /// <summary>
+-    /// Dictionary for the IP addresses of clients that have their connection throttled mapped to a stopwatch
+-    /// that keeps track of their last connection attempt. The client may use different local ports to establish
+-    /// connection so we only register the address and not the port as with established clients.
++    /// Dictionary for throttled client keys mapped to a stopwatch that keeps track of their last connection attempt.
++    /// Remote clients are throttled by IP (port 0) so changing local ports cannot bypass throttling, while loopback
++    /// clients (e.g. multiple Steam bridge peers sharing 127.0.0.1 on macOS) are isolated by full IPEndPoint.
+     /// </summary>
+-    private readonly ConcurrentDictionary<IPAddress, Stopwatch> _throttledClients;
++    private readonly ConcurrentDictionary<IPEndPoint, Stopwatch> _throttledClients;
++
++    internal static IPEndPoint GetThrottleKey(IPEndPoint endPoint) =>
++        IPAddress.IsLoopback(endPoint.Address) ? endPoint : new IPEndPoint(endPoint.Address, 0);
++
++    private void RecordThrottledClient(IPEndPoint endPoint) {
++        foreach (var entry in _throttledClients) {
++            if (entry.Value.ElapsedMilliseconds >= ThrottleTime)
++                _throttledClients.TryRemove(entry.Key, out _);
++        }
++        _throttledClients[GetThrottleKey(endPoint)] = Stopwatch.StartNew();
++    }
+ 
+     /// <summary>
+     /// Concurrent queue that contains received data from a client ready for processing.
+@@ -99,7 +110,7 @@ internal class NetServer : INetServer {
+ 
+         _clientsByEndPoint = new ConcurrentDictionary<IPEndPoint, NetServerClient>();
+         _clientsById = new ConcurrentDictionary<ushort, NetServerClient>();
+-        _throttledClients = new ConcurrentDictionary<IPAddress, Stopwatch>();
++        _throttledClients = new ConcurrentDictionary<IPEndPoint, Stopwatch>();
+ 
+         _receivedQueue = new ConcurrentQueue<ReceivedData>();
+ 
+@@ -197,7 +208,8 @@ internal class NetServer : INetServer {
+ 
+                 if (!_clientsByEndPoint.TryGetValue(endPoint, out var client)) {
+                     // If the client is throttled, check their stopwatch for how long still
+-                    if (_throttledClients.TryGetValue(endPoint.Address, out var clientStopwatch)) {
++                    var throttleKey = GetThrottleKey(endPoint);
++                    if (_throttledClients.TryGetValue(throttleKey, out var clientStopwatch)) {
+                         if (clientStopwatch.ElapsedMilliseconds < ThrottleTime) {
+                             // Reset stopwatch and ignore packets so the client times out
+                             clientStopwatch.Restart();
+@@ -205,7 +217,7 @@ internal class NetServer : INetServer {
+                         }
+ 
+                         // Stopwatch exceeds max throttle time so we remove the client from the dict
+-                        _throttledClients.TryRemove(endPoint.Address, out _);
++                        _throttledClients.TryRemove(throttleKey, out _);
+                     }
+ 
+                     Logger.Info(
+@@ -290,7 +302,7 @@ internal class NetServer : INetServer {
+ 
+                 // We throttle the client, because chances are that they are using an outdated version of the
+                 // networking protocol, and keeping connection will potentially never time them out
+-                _throttledClients[client.EndPoint.Address] = Stopwatch.StartNew();
++                RecordThrottledClient(client.EndPoint);
+ 
+                 continue;
+             }
+@@ -353,7 +365,7 @@ internal class NetServer : INetServer {
+ 
+                 OnClientDisconnect(clientId);
+ 
+-                _throttledClients[client.EndPoint.Address] = Stopwatch.StartNew();
++                RecordThrottledClient(client.EndPoint);
+             });
+         }
+     }
+diff --git a/src/HKMP/Ui/Localize.cs b/src/HKMP/Ui/Localize.cs
+index e7d646f..58e12bf 100644
+--- a/src/HKMP/Ui/Localize.cs
++++ b/src/HKMP/Ui/Localize.cs
+@@ -44,7 +44,8 @@ public static class Localize {
+                 : new[] { "NotoSerifCJKsc-Regular", "Perpetua" };
+             var fonts = UnityEngine.Resources.FindObjectsOfTypeAll<Font>();
+             font = names.Select(name => fonts.FirstOrDefault(f => f.name == name)).FirstOrDefault(f => f != null);
+-            if (language == "JA" && (font == null || !font.HasCharacter('あ'))) font = UnityEngine.Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Microsoft YaHei", "Arial" }, 32);
++            if (language == "JA" && (font == null || !font.HasCharacter('あ'))) font = UnityEngine.Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic", "Meiryo", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Microsoft YaHei", "PingFang SC", "Arial" }, 32);
++            else if (language == "ZH" && (font == null || !font.HasCharacter('中'))) font = UnityEngine.Font.CreateDynamicFontFromOSFont(new[] { "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Arial" }, 32);
+             return font ?? Modding.Menu.MenuResources.Perpetua;
+         }
+     }
+diff --git a/src/HollowConnect.Steam/Bridge/ISteamBridgeLink.cs b/src/HollowConnect.Steam/Bridge/ISteamBridgeLink.cs
+index 1a66204..22a0906 100644
+--- a/src/HollowConnect.Steam/Bridge/ISteamBridgeLink.cs
++++ b/src/HollowConnect.Steam/Bridge/ISteamBridgeLink.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using System.Net;
+ using System.Net.Sockets;
++using System.Runtime.InteropServices;
+ using System.Threading;
+ 
+ namespace HollowConnect.Steam.Bridge;
+@@ -78,6 +79,29 @@ internal static class SteamBridgeUdp {
+     /// <returns>The socket.</returns>
+     private static int _nextAlias = 1;
+     public static Socket CreateLoopbackSocket(bool isolatedPeer = false) {
++        if (isolatedPeer && !RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
++            // HKMP throttles failed authentication by IP on non-loopback peers.
++            // Give each Steam peer a unique loopback IP where supported, including across rapid rehosts.
++            var alias = Interlocked.Increment(ref _nextAlias);
++            if (alias > 0xFFFFFE) throw new InvalidOperationException("Loopback aliases exhausted");
++            var address = new IPAddress(new byte[] {127, (byte)(alias >> 16), (byte)(alias >> 8), (byte)alias});
++            return CreateLoopbackSocketOnAddress(address, fallbackToLoopback: true);
++        }
++
++        return CreateLoopbackSocketOnAddress(IPAddress.Loopback, fallbackToLoopback: false);
++    }
++
++    internal static Socket CreateLoopbackSocketOnAddress(IPAddress address, bool fallbackToLoopback) {
++        try {
++            return BindLoopbackSocket(address);
++        } catch (SocketException) when (fallbackToLoopback && !IPAddress.Loopback.Equals(address)) {
++            // Platforms where lo0 only exposes 127.0.0.1 (e.g., macOS or restricted containers)
++            // fall back safely to 127.0.0.1 and rely on per-endpoint loopback isolation in NetServer.
++            return BindLoopbackSocket(IPAddress.Loopback);
++        }
++    }
++
++    private static Socket BindLoopbackSocket(IPAddress address) {
+         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+         try {
+             try {
+@@ -86,14 +110,6 @@ internal static class SteamBridgeUdp {
+                 // Not supported on this platform, receive errors are handled anyway
+             }
+ 
+-            var address = IPAddress.Loopback;
+-            if (isolatedPeer) {
+-                // HKMP throttles failed authentication by IP. Give each Steam
+-                // peer a unique loopback IP, including across rapid rehosts.
+-                var alias = Interlocked.Increment(ref _nextAlias);
+-                if (alias > 0xFFFFFE) throw new InvalidOperationException("Loopback aliases exhausted");
+-                address = new IPAddress(new byte[] {127, (byte)(alias >> 16), (byte)(alias >> 8), (byte)alias});
+-            }
+             socket.Bind(new IPEndPoint(address, 0));
+             socket.Blocking = false;
+             socket.ReceiveBufferSize = 256 * 1024;
+diff --git a/src/HollowConnect.Steam/SteamNativeLink.cs b/src/HollowConnect.Steam/SteamNativeLink.cs
+index bbf9272..a01d3c7 100644
+--- a/src/HollowConnect.Steam/SteamNativeLink.cs
++++ b/src/HollowConnect.Steam/SteamNativeLink.cs
+@@ -66,7 +66,38 @@ internal sealed class SteamNativeLink : ISteamBridgeLink {
+     }
+ 
+     [DllImport("steam_api64", EntryPoint = "SteamAPI_SteamNetworkingMessage_t_Release", CallingConvention = CallingConvention.Cdecl)]
+-    private static extern void ReleaseMessage(IntPtr message);
++    private static extern void ReleaseMessageWindows(IntPtr message);
++
++    [DllImport("steam_api", EntryPoint = "SteamAPI_SteamNetworkingMessage_t_Release", CallingConvention = CallingConvention.Cdecl)]
++    private static extern void ReleaseMessageOsx(IntPtr message);
++
++    [DllImport("libsteam_api", EntryPoint = "SteamAPI_SteamNetworkingMessage_t_Release", CallingConvention = CallingConvention.Cdecl)]
++    private static extern void ReleaseMessageOsxFallback(IntPtr message);
++
++    [DllImport("libsteam_api.so", EntryPoint = "SteamAPI_SteamNetworkingMessage_t_Release", CallingConvention = CallingConvention.Cdecl)]
++    private static extern void ReleaseMessageLinux(IntPtr message);
++
++    private static int osxFallback;
++
++    private static void ReleaseMessage(IntPtr message) {
++        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
++            if (Volatile.Read(ref osxFallback) == 0) {
++                try {
++                    ReleaseMessageOsx(message);
++                    return;
++                } catch (DllNotFoundException) {
++                    Volatile.Write(ref osxFallback, 1);
++                }
++            }
++            ReleaseMessageOsxFallback(message);
++            return;
++        }
++        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) {
++            ReleaseMessageLinux(message);
++            return;
++        }
++        ReleaseMessageWindows(message);
++    }
+ 
+     public void Close(int closeReason, string debug) {
+         if (Interlocked.Exchange(ref closed, 1) != 0) return;
+diff --git a/src/HollowConnect/BenchwarpCompatibility.cs b/src/HollowConnect/BenchwarpCompatibility.cs
+index 2ed32b9..a223f3f 100644
+--- a/src/HollowConnect/BenchwarpCompatibility.cs
++++ b/src/HollowConnect/BenchwarpCompatibility.cs
+@@ -42,7 +42,7 @@ public sealed partial class CoopRuntime {
+         var hero = HeroController.instance;
+         if (!Connected || !Playable || emergencyBenchActive || BenchwarpStarting || Down || Resetting || Returning ||
+             changingScene || Observing || BossSettlementPending || BossSequenceController.IsInSequence ||
+-            NativeSceneLoad.GetValue(gm) != null || hero.cState.dead || hero.cState.hazardDeath ||
++            NativeSceneLoad.GetValue(gm) != null || hero.cState.dead || IsHornetDeadNow() || hero.cState.hazardDeath ||
+             hero.cState.hazardRespawning || hero.cState.transitioning ||
+             hero.transitionState != GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION) {
+             ShowWarpNotice("当前无法使用 Benchwarp，请等切图、救援或挑战结束");
+diff --git a/src/HollowConnect/BossTargeting.cs b/src/HollowConnect/BossTargeting.cs
+index c74e1e1..c894283 100644
+--- a/src/HollowConnect/BossTargeting.cs
++++ b/src/HollowConnect/BossTargeting.cs
+@@ -9,15 +9,18 @@ public sealed partial class CoopRuntime {
+     internal bool flexibleBossTargeting;
+ 
+     private int AttackSourcePlayer(GameObject source) {
+-        if (source == null || !Connected || Resetting) return -1;
+-        var hero = HeroController.instance;
+-        if (hero != null && source.transform.IsChildOf(hero.transform)) return LocalId;
+-        foreach (var id in Peers.Keys) {
+-            var avatar = PlayerObject(id);
+-            if (avatar != null && source.transform.IsChildOf(avatar.transform)) return id;
++        if (!Connected || Resetting) return -1;
++        if (source != null) {
++            var owner = Hkmp.Animation.AttackOwnership.RemoteOwner(source);
++            if (owner >= 0) return owner;
++            var hero = HeroController.instance;
++            if (hero != null && source.transform.IsChildOf(hero.transform)) return LocalId;
++            foreach (var id in Peers.Keys) {
++                var avatar = PlayerObject(id);
++                if (avatar != null && source.transform.IsChildOf(avatar.transform)) return id;
++            }
+         }
+-        var owner = Hkmp.Animation.AttackOwnership.RemoteOwner(source);
+-        if (owner >= 0) return owner;
++        if (CoopContext.IsLocalHornetAttack?.Invoke(source) == true) return LocalId;
+         return -1;
+     }
+ 
+@@ -25,7 +28,10 @@ public sealed partial class CoopRuntime {
+         if (!Connected || Resetting || Returning || changingScene || !Playable || id < 0 || id > ushort.MaxValue) return null;
+         if (id == LocalId) {
+             var hero = HeroController.instance;
+-            return !Down && !Observing && !hero.cState.dead && !hero.cState.hazardDeath && !hero.cState.hazardRespawning ? hero.gameObject : null;
++            if (hero == null || Down || Observing || hero.cState.dead || hero.cState.hazardDeath || hero.cState.hazardRespawning ||
++                CoopContext.IsHornetDead?.Invoke() == true) return null;
++            var active = CoopContext.ActiveLocalHero?.Invoke();
++            return active != null ? active : hero.gameObject;
+         }
+         if (!Peers.TryGetValue((ushort)id, out var peer) || peer.State == null ||
+             (peer.Life != Life.Alive && peer.Life != Life.Loading) || peer.State.Scene != CoopContext.LocalScene ||
+diff --git a/src/HollowConnect/CoopRuntime.cs b/src/HollowConnect/CoopRuntime.cs
+index 14cb3e4..4a03f14 100644
+--- a/src/HollowConnect/CoopRuntime.cs
++++ b/src/HollowConnect/CoopRuntime.cs
+@@ -116,8 +116,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         !GameManager.instance.IsInSceneTransition && HeroController.instance.isHeroInPosition;
+     private bool CanStartWarp => Playable && !SceneUtil.IsNonGameplayScene(UnitySceneManager.GetActiveScene().name) &&
+         !Down && !Resetting && !Returning && !changingScene && !Observing && !BenchwarpStarting &&
+-        HeroController.instance.acceptingInput && !HeroController.instance.controlReqlinquished &&
+-        !HeroController.instance.cState.dead && !HeroController.instance.cState.hazardDeath &&
++        IsLocalHeroControlReady(HeroController.instance) &&
++        !HeroController.instance.cState.dead && !IsHornetDeadNow() && !HeroController.instance.cState.hazardDeath &&
+         !HeroController.instance.cState.hazardRespawning && !HeroController.instance.cState.transitioning &&
+         HeroController.instance.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
+         !GameManager.instance.isPaused && Time.timeScale > 0;
+@@ -208,7 +208,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+             HeroInPosition = hero != null && hero.isHeroInPosition,
+             HeroAcceptingInput = hero != null && hero.acceptingInput,
+             HeroControlRelinquished = hero != null && hero.controlReqlinquished,
+-            HeroDead = hero != null && hero.cState.dead,
++            HeroDead = hero != null && hero.cState.dead || IsHornetDeadNow(),
+             HeroHazardDeath = hero != null && hero.cState.hazardDeath,
+             HeroHazardRespawning = hero != null && hero.cState.hazardRespawning,
+             HeroTransitioning = hero != null && hero.cState.transitioning,
+@@ -350,6 +350,10 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         CoopContext.BossTargetObject = BossTargetObject;
+         CoopContext.NearestEnemyTarget = NearestEnemyTarget;
+         CoopContext.AttackSourcePlayer = AttackSourcePlayer;
++        CoopContext.TryInterceptLocalHeroDeath = TryInterceptLocalHeroDeath;
++        CoopContext.TryForwardClientEntityHit = TryForwardClientEntityHit;
++        CoopContext.IsCoopHeroSwitchBlocked = () => Connected && (Down || Observing || Resetting || Returning);
++        CoopContext.TryApplyLocalExtraDamage = TryApplyLocalExtraDamage;
+         CoopMod.ActiveRoomSettingLabel = ActiveRoomSettingLabel;
+         CoopContext.RemotePlayerOpacity = () => float.IsNaN(CoopMod.Settings.OtherPlayerOpacity) ? 1 : Mathf.Clamp01(CoopMod.Settings.OtherPlayerOpacity);
+         CoopContext.PlayerNameColor = id => CoopMod.Settings.ColoredPlayerNames ? MapService.PeerColor(id) : Color.white;
+@@ -364,6 +368,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         RegisterBenchwarp();
+         On.HeroController.Die += OnDie;
+         On.HeroController.TakeDamage += TakeDamage;
++        On.HealthManager.TakeDamage += ForwardLocalOomaReplicaHit;
+         On.HeroController.RelinquishControl += ObservationRelinquishControl;
+         On.HeroController.RegainControl += ObservationRegainControl;
+         On.HeroController.IgnoreInput += ObservationIgnoreInput;
+@@ -378,7 +383,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         On.HeroController.EnterSceneDreamGate += CompleteWarpEntry;
+         ModHooks.SetPlayerBoolHook += OnSetBool;
+         ModHooks.SetPlayerIntHook += OnSetInt;
+-        font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "Arial" }, 18);
++        font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Arial" }, 18);
+         debugCommand = new CoopDebugCommand(this);
+         teleportCommand = new TeammateTeleportCommand(this);
+         RegisterClientCommands();
+@@ -436,7 +441,13 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         CancelTransitions();
+         ResetRescueOptions();
+         ResetStoryRescuePlacement();
+-        shades.Clear(); Unlock(); Down = Resetting = changingScene = false; Session = ""; Peers.Clear(); offered.Clear();
++        var recoverHornetDown = Down && linkedDeath == null && CoopContext.IsHornetActive?.Invoke() == true;
++        var recoverHornetPos = DeathPosition;
++        shades.Clear(); ClearRemoteHeroHidden(); ClearRemoteHornetHitSources(); Unlock();
++        if (recoverHornetDown) CoopContext.OnLocalHeroRevived?.Invoke(recoverHornetPos);
++        CoopContext.SetLocalHeroControlLocked?.Invoke(false);
++        CoopContext.SetLocalHeroHidden?.Invoke(false);
++        Down = Resetting = changingScene = false; Session = ""; Peers.Clear(); offered.Clear();
+         ResetBossVictoryRescue();
+         dreamRecoverySceneHandle = int.MinValue; dreamRecoveryDone = false;
+         dreamRecoveryLogged = false;
+@@ -551,7 +562,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+                 ReceiveBossSettlementReady(m); break;
+             case Kind.Left:
+                 RememberDepartedTeammate(m.Id);
+-                shades.Remove(m.Id); Peers.Remove(m.Id); map.Remove(m.Id); break;
++                RemoveRemoteHornetHitSource(m.Id);
++                shades.Remove(m.Id); Peers.Remove(m.Id); map.Remove(m.Id); SyncRemoteHeroHidden(m.Id); break;
+             case Kind.Down:
+                 var downLife = m.Value == (int)Life.Spectating ? Life.Spectating : Life.Down;
+                 if (m.Id == LocalId) {
+@@ -586,9 +598,17 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+                     // Nail revival revalidates the shade's support. Settlement
+                     // instead uses the server-validated surviving participant.
+                     var rescued = HeroController.instance;
+-                    Vector3? landing = bossRecovery ? new Vector3(m.X, m.Y, DeathPosition.z) : !IsGodhomeRescueScene() ? FindStoryRescuePosition(rescued) :
+-                        TryWarpLanding(DeathPosition, deathScene, out var supported)
+-                        ? new Vector3(supported.x, supported.y, DeathPosition.z) : FindRescuePosition(rescued);
++                    Vector3? landing;
++                    if (bossRecovery) {
++                        landing = TryWarpLanding(new Vector2(m.X, m.Y), deathScene, out var bossLanding)
++                            ? new Vector3(bossLanding.x, bossLanding.y, DeathPosition.z)
++                            : new Vector3(m.X, m.Y, DeathPosition.z);
++                    } else if (!IsGodhomeRescueScene()) {
++                        landing = FindStoryRescuePosition(rescued);
++                    } else {
++                        landing = TryWarpLanding(DeathPosition, deathScene, out var supported)
++                            ? new Vector3(supported.x, supported.y, DeathPosition.z) : FindRescuePosition(rescued);
++                    }
+                     if (!landing.HasValue) {
+                         if (!IsGodhomeRescueScene()) {
+                             // Keep this accepted death's identity while the
+@@ -610,6 +630,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+                     localDownLifeVersion = m.Aux;
+                     giveUpRequested = false;
+                     StopSpectating(); shades.Remove(m.Id); Down = false; Unlock();
++                    CoopContext.SetLocalHeroHidden?.Invoke(false);
++                    CoopContext.OnLocalHeroRevived?.Invoke(landing.Value);
+                     if (!bossRecovery && !IsGodhomeRescueScene() && rescueAirAnchor) {
+                         // Lock suspended gravity and death may have consumed
+                         // the air moves. Return native movement before letting
+@@ -655,7 +677,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+                 break;
+             case Kind.Returned:
+                 if (m.Id == LocalId && Returning && m.Serial == downSerial && !Resetting) {
+-                    Returning = false; giveUpRequested = false; Unlock(); personalDeath = null;
++                    Returning = false; giveUpRequested = false; Unlock(); CoopContext.SetLocalHeroHidden?.Invoke(false); personalDeath = null;
+                     Notice(encounterEnded ? "本场已结束，已回到自己的复活点" : "已回到自己的复活点，队友继续当前战斗");
+                 }
+                 if (Peers.TryGetValue(m.Id, out var returned) && m.Aux > returned.LifeVersion) {
+@@ -676,7 +698,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+                 if (!Resetting) break;
+                 if (Observing) StopObservation();
+                 ReleasedRound = m.Round;
+-                Resetting = false; CoopContext.Resetting = false; readySent = false; Unlock(); personalDeath = null;
++                Resetting = false; CoopContext.Resetting = false; readySent = false; Unlock(); CoopContext.SetLocalHeroHidden?.Invoke(false); personalDeath = null;
+                 if (LinkedHealthRuleEnabled) {
+                     linkedHealthDeltaSerial = 0;
+                     linkedPersonalHealth = LinkedPersonalCapacity(PlayerData.instance);
+@@ -696,6 +718,9 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+             case Kind.Warp:
+                 ReceiveWarpReply(m);
+                 break;
++            case Kind.RemoteEntityHit:
++                ReceiveRemoteEntityHit(m);
++                break;
+         }
+     }
+ 
+@@ -734,7 +759,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         TickLinkedHealth();
+         resourceNotifications.Tick(Connected && Shared && Playable && !Down && !Resetting && !Returning &&
+             !GameManager.instance.isPaused && Time.timeScale > 0 &&
+-            HeroController.instance.acceptingInput && !HeroController.instance.controlReqlinquished);
++            IsLocalHeroControlReady(HeroController.instance));
+         RecoverWhiteDefenderDreamEntry();
+         RecoverPendingWarpEntry();
+         if (!Connected) return;
+@@ -798,7 +823,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         if (gm == null || hero == null || gm.isPaused || gm.IsLoadingSceneTransition ||
+             !scene.isLoaded || gm.sceneName != scene.name || Down || Resetting || Returning || personalDeath != null ||
+             PlayerData.instance.GetBool("atBench") || PlayerData.instance.GetBool("disablePause") ||
+-            hero.cState.dead || hero.cState.hazardDeath || hero.cState.hazardRespawning) return;
++            hero.cState.dead || IsHornetDeadNow() || hero.cState.hazardDeath || hero.cState.hazardRespawning) return;
+         // A failed old co-op warp can leave the native transition flag set
+         // forever. Give a legitimate dream entry a few extra seconds, then
+         // treat the exact scene plus the stale control state as recoverable.
+@@ -842,7 +867,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         var hero = HeroController.instance;
+         if (gm == null || gm.IsInSceneTransition) return;
+         if (UnitySceneManager.GetActiveScene().name == warpScene && hero != null && gm.HasFinishedEnteringScene &&
+-            hero.isHeroInPosition && !hero.cState.dead && !hero.cState.hazardDeath) {
++            hero.isHeroInPosition && !hero.cState.dead && !IsHornetDeadNow() && !hero.cState.hazardDeath) {
+             hero.RegainControl(); hero.StartAnimationControl();
+             GameCameras.instance?.cameraController?.PositionToHero(false);
+             gm.FadeSceneIn();
+@@ -856,7 +881,17 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+     private void SendPresence() {
+         var hero = HeroController.instance;
+         if (hero == null) return;
+-        var pos = hero.transform.position;
++        Vector3 pos;
++        if (!Down && !Observing && CoopContext.IsHornetActive?.Invoke() == true) {
++            var groundPos = CoopContext.ActiveLocalHeroGroundPosition?.Invoke();
++            if (groundPos.HasValue) pos = groundPos.Value;
++            else {
++                var activeHero = CoopContext.ActiveLocalHero?.Invoke();
++                pos = activeHero != null ? activeHero.transform.position : hero.transform.position;
++            }
++        } else {
++            pos = hero.transform.position;
++        }
+         var location = Vector3.zero;
+         var hasMap = Playable && !changingScene && !Returning && !BenchwarpStarting && map.TryLocation(out location);
+         var pd = PlayerData.instance;
+@@ -988,8 +1023,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         var camera = GameCameras.instance?.cameraController;
+         // Observation has its own noncombat protection. Keep the ordinary
+         // entry grace independent so it is not restarted by our input lock.
+-        var ready = Playable && !changingScene && !Down && !Resetting && !Returning && (hero.acceptingInput || Observing) &&
+-            !hero.cState.dead && !hero.cState.transitioning && hero.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
++        var ready = Playable && !changingScene && !Down && !Resetting && !Returning && (IsLocalHeroControlReady(hero) || Observing) &&
++            !hero.cState.dead && !IsHornetDeadNow() && !hero.cState.transitioning && hero.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
+             Time.timeScale > 0 && camera != null && camera.mode != CameraController.CameraMode.FROZEN &&
+             api.ClientManager is Hkmp.Game.Client.ClientManager manager && manager.SceneSnapshotReady;
+         return entryProtection.Update(ready, Time.unscaledTime);
+@@ -1069,7 +1104,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+     internal bool CanDreamNail(ushort id) {
+         if (id == LocalId || !Connected || !Playable || Down || Resetting || Returning || Observing ||
+             changingScene || GameManager.instance.isPaused || !PlayerData.instance.GetBool("hasDreamNail") ||
+-            HeroController.instance.cState.dead || HeroController.instance.cState.hazardDeath || HeroController.instance.cState.hazardRespawning) return false;
++            HeroController.instance.cState.dead || IsHornetDeadNow() || HeroController.instance.cState.hazardDeath || HeroController.instance.cState.hazardRespawning) return false;
+         var target = PlayerObject(id);
+         return target != null && target.activeInHierarchy && Peers.TryGetValue(id, out var peer) &&
+             peer.Life == Life.Alive && peer.State != null && peer.State.IsReady &&
+@@ -1205,7 +1240,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+     }
+ 
+     private IEnumerator ReloadCheckpoint(string session, uint round) {
+-        changingScene = true; Unlock();
++        changingScene = true; Unlock(); CoopContext.SetLocalHeroHidden?.Invoke(false);
+         var death = personalDeath;
+         if (death != null) {
+             retryScene = death.Destination;
+@@ -1257,7 +1292,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+             Notice("个人死亡上下文不匹配，已断开联机并保留本机死亡流程");
+             benchReturn = null; yield break;
+         }
+-        changingScene = true; Unlock();
++        changingScene = true; Unlock(); CoopContext.SetLocalHeroHidden?.Invoke(false);
+         // Formal death belongs only to this client. The surviving room's
+         // authority/cache and party round remain intact.
+         death.Start();
+@@ -1405,6 +1440,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         }
+         GameCameras.instance?.cameraController?.PositionToHero(false);
+         GameManager.instance.FadeSceneIn();
++        CoopContext.OnLocalHeroWarped?.Invoke(self.transform.position);
+         warpEntry = null; warpScene = null;
+     }
+ 
+@@ -1477,6 +1513,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+                     hero.GetComponent<Rigidbody2D>().velocity = Vector2.zero;
+                     hero.transform.position = new Vector3(pos.x, pos.y, hero.transform.position.z);
+                     Physics2D.SyncTransforms();
++                    CoopContext.OnLocalHeroWarped?.Invoke(hero.transform.position);
+                     hero.SetHazardRespawn(hero.transform.position, hero.cState.facingRight); hero.ResetAirMoves();
+                     RestoreWarpCamera(m.Scene, IsRadianceScene(m.Scene));
+                     nativeTransitionAccepted = true;
+@@ -1593,6 +1630,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         CoopContext.BossTargetObject = null;
+         CoopContext.NearestEnemyTarget = null;
+         CoopContext.AttackSourcePlayer = null; CoopContext.NonCombatAttack = null; CoopContext.LocalObservation = null;
++        CoopContext.TryInterceptLocalHeroDeath = null; CoopContext.TryForwardClientEntityHit = null;
++        CoopContext.IsCoopHeroSwitchBlocked = null; CoopContext.TryApplyLocalExtraDamage = null;
+         CoopMod.ActiveRoomSettingLabel = null;
+         CoopMod.RoomRuleRevision++;
+         CoopContext.RemotePlayerOpacity = null; CoopContext.PlayerNameColor = null; CoopContext.BossHealthMultiplier = null;
+@@ -1605,13 +1644,20 @@ public sealed partial class CoopRuntime : MonoBehaviour {
+         RestoreSpectatorPeers();
+         CancelBenchReturn();
+         CancelTransitions();
+-        shades?.Clear(); Unlock(); map?.Dispose();
++        var recoverHornetDown = Down && CoopContext.IsHornetActive?.Invoke() == true;
++        var recoverHornetPos = DeathPosition;
++        shades?.Clear(); ClearRemoteHeroHidden(); ClearRemoteHornetHitSources(); Unlock();
++        if (recoverHornetDown) CoopContext.OnLocalHeroRevived?.Invoke(recoverHornetPos);
++        CoopContext.SetLocalHeroControlLocked?.Invoke(false);
++        CoopContext.SetLocalHeroHidden?.Invoke(false);
++        Down = false; map?.Dispose();
+         resources?.Dispose();
+         resourceNotifications.Clear();
+         progressPickups?.Dispose();
+         mapPurchases?.Dispose();
+         On.HeroController.Die -= OnDie; On.CameraController.LateUpdate -= CameraUpdate; On.GameManager.FindEntryPoint -= FindWarpEntry;
+         On.HeroController.TakeDamage -= TakeDamage; ModHooks.AfterTakeDamageHook -= AfterTakeDamage;
++        On.HealthManager.TakeDamage -= ForwardLocalOomaReplicaHit;
+         On.HeroAudioController.PlaySound -= TrackHitSound;
+         On.HeroController.EnterSceneDreamGate -= CompleteWarpEntry;
+         ModHooks.SetPlayerBoolHook -= OnSetBool; ModHooks.SetPlayerIntHook -= OnSetInt;
+diff --git a/src/HollowConnect/CoopServerAddon.cs b/src/HollowConnect/CoopServerAddon.cs
+index 7e1f4b0..9ff1703 100644
+--- a/src/HollowConnect/CoopServerAddon.cs
++++ b/src/HollowConnect/CoopServerAddon.cs
+@@ -404,6 +404,44 @@ public sealed partial class CoopServerAddon : ServerAddon {
+             case Kind.WarpRequest:
+                 ReplyToWarpRequest(member, m);
+                 break;
++            case Kind.RemoteEntityHit:
++                if (party.Resetting || string.IsNullOrEmpty(m.Scene) || Party.Observer(member.Life) ||
++                    member.Life == Life.Returning || member.Life == Life.Resetting) break;
++                var serverManager = (ServerManager)api.ServerManager;
++                if (!serverManager.TryGetCoopSceneScope(id, m.Scene, out _, out _)) break;
++                m.Id = id;
++                ushort authorityId = 0;
++                foreach (var peer in party.Members.Values) {
++                    if (peer.Id == id) continue;
++                    if (serverManager.TryGetCoopSceneScope(peer.Id, m.Scene, out _, out var peerAuthority) && peerAuthority) {
++                        authorityId = peer.Id;
++                        break;
++                    }
++                }
++                Message BuildForwardedHit() => new() {
++                    Kind = Kind.RemoteEntityHit,
++                    Id = id,
++                    Aux = m.Aux,
++                    Scene = m.Scene,
++                    Key = m.Key,
++                    Value = m.Value,
++                    EntityId = m.EntityId,
++                    AttackType = m.AttackType,
++                    Direction = m.Direction,
++                    Multiplier = m.Multiplier,
++                    MagnitudeMultiplier = m.MagnitudeMultiplier,
++                    IsExtraDamage = m.IsExtraDamage
++                };
++                if (authorityId != 0) {
++                    Send(authorityId, BuildForwardedHit());
++                } else {
++                    foreach (var peer in party.Members.Values) {
++                        if (peer.Id == id) continue;
++                        if (!serverManager.TryGetCoopSceneScope(peer.Id, m.Scene, out _, out _)) continue;
++                        Send(peer.Id, BuildForwardedHit());
++                    }
++                }
++                break;
+         }
+     }
+ 
+diff --git a/src/HollowConnect/LinkedHealthRuntime.cs b/src/HollowConnect/LinkedHealthRuntime.cs
+index 5b9ecf1..98e15fc 100644
+--- a/src/HollowConnect/LinkedHealthRuntime.cs
++++ b/src/HollowConnect/LinkedHealthRuntime.cs
+@@ -306,7 +306,7 @@ public sealed partial class CoopRuntime {
+         if (!LinkedHealthRuleEnabled || linkedSaveMode != 1) return;
+         linkedSteelEnded = true;
+         if (personalDeath == null || personalDeath.Started) return;
+-        Down = true; Unlock(); personalDeath.Start();
++        Down = true; Unlock(); CoopContext.SetLocalHeroHidden?.Invoke(false); personalDeath.Start();
+         StartCoroutine(LeaveLinkedSteel(personalDeath.OriginHandle, Session));
+     }
+     private IEnumerator LeaveLinkedSteel(int origin, string session) {
+diff --git a/src/HollowConnect/LinkedRestRuntime.cs b/src/HollowConnect/LinkedRestRuntime.cs
+index 4b9081f..9588af8 100644
+--- a/src/HollowConnect/LinkedRestRuntime.cs
++++ b/src/HollowConnect/LinkedRestRuntime.cs
+@@ -31,7 +31,7 @@ public sealed partial class CoopRuntime {
+     private LinkedRestKind LocalLinkedRest() {
+         var hero = HeroController.instance;
+         if (!LinkedHealthRuleEnabled || !Playable || Down || Observing || Resetting || Returning || changingScene || hero == null ||
+-            hero.cState.dead || hero.cState.hazardDeath || hero.cState.hazardRespawning || hero.cState.transitioning ||
++            hero.cState.dead || IsHornetDeadNow() || hero.cState.hazardDeath || hero.cState.hazardRespawning || hero.cState.transitioning ||
+             GameManager.instance.isPaused || Time.timeScale <= 0) return LinkedRestKind.None;
+         var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+         var handle = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
+diff --git a/src/HollowConnect/MapService.cs b/src/HollowConnect/MapService.cs
+index 4423e91..46d5d67 100644
+--- a/src/HollowConnect/MapService.cs
++++ b/src/HollowConnect/MapService.cs
+@@ -49,7 +49,7 @@ internal sealed class MapService : IDisposable {
+         }
+         On.GameMap.CloseQuickMap += OnClose;
+         Hkmp.Util.MonoBehaviourUtil.Instance.OnUpdateEvent += Update;
+-        mapFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "Arial" }, 36);
++        mapFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Arial" }, 36);
+     }
+     private void OnPositionCompass(On.GameMap.orig_PositionCompass orig, GameMap self, bool shade) {
+         orig(self, shade);
+diff --git a/src/HollowConnect/PantheonRestProgress.cs b/src/HollowConnect/PantheonRestProgress.cs
+index 665c2c4..ae6e839 100644
+--- a/src/HollowConnect/PantheonRestProgress.cs
++++ b/src/HollowConnect/PantheonRestProgress.cs
+@@ -12,7 +12,7 @@ public sealed partial class CoopRuntime {
+         // Bench/conversation control locks must not defer the shared exit until
+         // after the advancing teammate has already left. No hero state or
+         // bindings change when this same-run rest context is adopted.
+-        if (Down || !Playable || HeroController.instance.cState.dead || HeroController.instance.cState.hazardDeath ||
++        if (Down || !Playable || HeroController.instance.cState.dead || IsHornetDeadNow() || HeroController.instance.cState.hazardDeath ||
+             HeroController.instance.cState.hazardRespawning || CoopContext.LocalScene != "GG_Spa" || !BossSequenceController.IsInSequence ||
+             BossSceneController.Instance?.customExitPoint == null || Time.unscaledTime < nextRestProgress) return;
+         nextRestProgress = Time.unscaledTime + .25f;
+diff --git a/src/HollowConnect/PersonalDeath.cs b/src/HollowConnect/PersonalDeath.cs
+index f784ef3..26efc65 100644
+--- a/src/HollowConnect/PersonalDeath.cs
++++ b/src/HollowConnect/PersonalDeath.cs
+@@ -12,6 +12,7 @@ namespace HollowConnect;
+ internal sealed class PersonalDeath {
+     private readonly HeroController hero;
+     private readonly Func<IEnumerator> originalDie;
++    private readonly Action customDie;
+     private readonly string benchScene, benchMarker, dreamScene, bossGate;
+     private readonly int benchType;
+     private readonly bool benchFacing;
+@@ -21,8 +22,14 @@ internal sealed class PersonalDeath {
+     internal readonly Vector3 Position;
+     internal bool Started { get; private set; }
+ 
+-    internal PersonalDeath(HeroController hero, Func<IEnumerator> originalDie) {
+-        this.hero = hero; this.originalDie = originalDie;
++    internal PersonalDeath(HeroController hero, Func<IEnumerator> originalDie)
++        : this(hero, originalDie, null, null) { }
++
++    internal PersonalDeath(HeroController hero, Action customDie, Vector3 position)
++        : this(hero, null, customDie, position) { }
++
++    private PersonalDeath(HeroController hero, Func<IEnumerator> originalDie, Action customDie, Vector3? position) {
++        this.hero = hero; this.originalDie = originalDie; this.customDie = customDie;
+         var pd = PlayerData.instance;
+         benchScene = pd.GetString("respawnScene") ?? "";
+         benchMarker = pd.GetString("respawnMarkerName") ?? "";
+@@ -34,7 +41,7 @@ internal sealed class PersonalDeath {
+         Destination = dream ? dreamScene : benchScene;
+         Marker = dream ? "door_dreamReturn" : benchMarker;
+         RespawnType = dream ? 2 : benchType;
+-        Position = hero.transform.position; OriginHandle = UnitySceneManager.GetActiveScene().handle;
++        Position = position ?? hero.transform.position; OriginHandle = UnitySceneManager.GetActiveScene().handle;
+     }
+ 
+     internal void Start() {
+@@ -50,13 +57,17 @@ internal sealed class PersonalDeath {
+         pd.SetInt("health", 0); pd.SetInt("healthBlue", 0);
+         // Run on the native hero, so disconnecting/stopping our wait coroutine
+         // cannot interrupt an accepted death or its subsequent native loading.
++        if (customDie != null) {
++            customDie();
++            return;
++        }
+         hero.StartCoroutine(originalDie());
+     }
+ 
+     internal bool Arrived => Started && UnitySceneManager.GetActiveScene().handle != OriginHandle &&
+         (Destination.Length == 0 || UnitySceneManager.GetActiveScene().name == Destination) &&
+         HeroController.instance != null && HeroController.instance.isHeroInPosition &&
+-        !HeroController.instance.cState.dead && !GameManager.instance.IsInSceneTransition &&
++        !HeroController.instance.cState.dead && Hkmp.CoopContext.IsHornetDead?.Invoke() != true && !GameManager.instance.IsInSceneTransition &&
+         GameCameras.instance?.cameraController != null &&
+         GameCameras.instance.cameraController.mode != CameraController.CameraMode.FROZEN;
+ }
+diff --git a/src/HollowConnect/RescueOptions.cs b/src/HollowConnect/RescueOptions.cs
+index 1b37a80..48a367a 100644
+--- a/src/HollowConnect/RescueOptions.cs
++++ b/src/HollowConnect/RescueOptions.cs
+@@ -72,24 +72,31 @@ public sealed partial class CoopRuntime {
+                 if (spectatorPeers.ContainsKey(pair.Key)) RestoreSpectatorPeer(pair.Key);
+                 continue;
+             }
+-            if (!spectatorPeers.TryGetValue(pair.Key, out var hidden)) spectatorPeers[pair.Key] = hidden = new PlayerVisualHide();
++            var created = !spectatorPeers.TryGetValue(pair.Key, out var hidden);
++            if (created) spectatorPeers[pair.Key] = hidden = new PlayerVisualHide();
+             hidden.Hide(avatar);
++            SyncRemoteHeroHidden(pair.Key, created);
+         }
+     }
+     private void RestoreSpectatorPeer(ushort id) {
+         spectatorPeers[id].Restore();
+         spectatorPeers.Remove(id);
++        SyncRemoteHeroHidden(id);
+     }
+     private void RestoreSpectatorPeers() {
++        var ids = spectatorPeers.Keys.ToArray();
+         foreach (var hidden in spectatorPeers.Values) hidden.Restore();
+         spectatorPeers.Clear();
++        foreach (var id in ids) SyncRemoteHeroHidden(id);
+     }
+     private void HideSpectator() {
+         spectatorRenderers.Hide(HeroController.instance == null ? null : HeroController.instance.gameObject);
++        CoopContext.SetLocalHeroHidden?.Invoke(true);
+     }
+     private void StopSpectating() {
+         Spectating = false;
+         spectatorRenderers.Restore();
++        if (!Down && !Observing) CoopContext.SetLocalHeroHidden?.Invoke(false);
+     }
+     private Vector3 SpectatorPosition() {
+         var target = Peers.OrderBy(p => p.Key == Selected ? 0 : 1).ThenBy(p => p.Key).FirstOrDefault(p =>
+diff --git a/src/HollowConnect/ResourceShareService.cs b/src/HollowConnect/ResourceShareService.cs
+index 247bbf2..7c9094f 100644
+--- a/src/HollowConnect/ResourceShareService.cs
++++ b/src/HollowConnect/ResourceShareService.cs
+@@ -116,8 +116,8 @@ internal sealed class ResourceShareService : IDisposable {
+         get {
+             var hero = HeroController.instance; var gm = GameManager.instance;
+             return hero != null && gm != null && hero.isHeroInPosition && !gm.IsInSceneTransition &&
+-                !gm.isPaused && Time.timeScale > 0 && hero.acceptingInput && !hero.controlReqlinquished &&
+-                !hero.cState.dead && !hero.cState.hazardDeath && !hero.cState.hazardRespawning && !hero.cState.transitioning;
++                !gm.isPaused && Time.timeScale > 0 && CoopRuntime.IsLocalHeroControlReady(hero) &&
++                !hero.cState.dead && Hkmp.CoopContext.IsHornetDead?.Invoke() != true && !hero.cState.hazardDeath && !hero.cState.hazardRespawning && !hero.cState.transitioning;
+         }
+     }
+     private static string NativeName(string name) => name != null && name.EndsWith("(Clone)", StringComparison.Ordinal)
+diff --git a/src/HollowConnect/ShadeService.cs b/src/HollowConnect/ShadeService.cs
+index a53c940..bedb797 100644
+--- a/src/HollowConnect/ShadeService.cs
++++ b/src/HollowConnect/ShadeService.cs
+@@ -16,6 +16,7 @@ internal sealed class ShadeService {
+     private float nextLookup;
+     internal ShadeService(CoopRuntime runtime) { this.runtime = runtime; }
+     internal ShadeView Get(ushort id) => views.TryGetValue(id, out var view) ? view : null;
++    internal bool Has(ushort id) => views.ContainsKey(id);
+ 
+     internal void Synchronize() {
+         if (!runtime.RescueEnabled || runtime.Resetting || !runtime.Playable) { Clear(); return; }
+@@ -42,6 +43,7 @@ internal sealed class ShadeService {
+     private void Ensure(ushort id, uint serial, Vector3 anchor, GameObject avatar) {
+         if (library == null) return;
+         if (views.TryGetValue(id, out var existing) && (existing == null || existing.Serial != serial)) Remove(id);
++        var created = false;
+         if (!views.TryGetValue(id, out var view)) {
+             var go = new GameObject("HollowConnect shade " + id);
+             go.transform.position = new Vector3(anchor.x, anchor.y, 0);
+@@ -50,17 +52,25 @@ internal sealed class ShadeService {
+             view = go.AddComponent<ShadeView>();
+             view.Initialize(runtime, id, serial, library);
+             views[id] = view;
++            created = true;
+         }
+         // Story anchors can be replaced by a server-confirmed position during
+         // the same death. Godhome retains its fixed original anchor.
+         if (!runtime.IsGodhomeRescueScene()) view.transform.position = new Vector3(anchor.x, anchor.y, 0);
+         view.HideAvatar(avatar);
++        if (id == runtime.LocalId) Hkmp.CoopContext.SetLocalHeroHidden?.Invoke(true);
++        else runtime.SyncRemoteHeroHidden(id, created);
+     }
+ 
+     internal void Remove(ushort id) {
+         if (!views.TryGetValue(id, out var view)) return;
+         views.Remove(id);
+         if (view != null) { view.Retire(); Object.Destroy(view.gameObject); }
++        if (id == runtime.LocalId) {
++            if (!runtime.Down && !runtime.Observing) Hkmp.CoopContext.SetLocalHeroHidden?.Invoke(false);
++        } else {
++            runtime.SyncRemoteHeroHidden(id);
++        }
+     }
+     internal void Clear() { foreach (var id in views.Keys.ToArray()) Remove(id); }
+ }
+@@ -94,9 +104,14 @@ internal sealed class ShadeView : MonoBehaviour, IHitResponder {
+     }
+ 
+     public void Hit(HitInstance hit) {
+-        if (broken || runtime == null || Time.unscaledTime < nextHit || hit.AttackType != AttackTypes.Nail || hit.DamageDealt <= 0) return;
+-        var hero = HeroController.instance;
++        if (broken || runtime == null || Time.unscaledTime < nextHit || hit.DamageDealt <= 0) return;
+         var source = hit.Source;
++        if (Hkmp.CoopContext.IsLocalHornetNailHit?.Invoke(source) == true) {
++            if (runtime.RequestShadeHit(id, Serial)) nextHit = Time.unscaledTime + .25f;
++            return;
++        }
++        if (hit.AttackType != AttackTypes.Nail) return;
++        var hero = HeroController.instance;
+         // Remote HKMP slash clones and enemy projectiles must never send a
+         // second local rescue request. Only the living local hero may hit it.
+         if (hero == null || source == null || !source.activeInHierarchy || !source.transform.IsChildOf(hero.transform)) return;
+diff --git a/src/HollowConnect/StoryRescuePlacement.cs b/src/HollowConnect/StoryRescuePlacement.cs
+index 9e07422..397f0ef 100644
+--- a/src/HollowConnect/StoryRescuePlacement.cs
++++ b/src/HollowConnect/StoryRescuePlacement.cs
+@@ -60,15 +60,18 @@ public sealed partial class CoopRuntime {
+         var hero = HeroController.instance;
+         if (hero == null || !Playable || Resetting || Returning || changingScene || GameManager.instance.isPaused) return;
+         if (!Down) {
+-            if (Time.unscaledTime < nextRescueSample || !hero.acceptingInput || hero.controlReqlinquished ||
+-                hero.cState.dead || hero.cState.transitioning || hero.cState.hazardDeath || hero.cState.hazardRespawning) return;
++            var hornetActive = CoopContext.IsHornetActive?.Invoke() == true;
++            if (Time.unscaledTime < nextRescueSample || !IsLocalHeroControlReady(hero) ||
++                hero.cState.dead || IsHornetDeadNow() || hero.cState.transitioning || hero.cState.hazardDeath || hero.cState.hazardRespawning) return;
+             nextRescueSample = Time.unscaledTime + .15f;
+-            var position = (Vector2)hero.transform.position;
++            var groundPos = hornetActive ? CoopContext.ActiveLocalHeroGroundPosition?.Invoke() : null;
++            var position = (Vector2)(groundPos ?? hero.transform.position);
+             // A teleport is not a walkable trail. Never use it as proof of a
+             // route through a wall or through a previous arena entrance.
+             if (rescueTrail.Count > 0 && Vector2.Distance(rescueTrail[rescueTrail.Count - 1].Position, position) > 12) rescueTrail.Clear();
+             var footprint = new RescueFootprint { Position = position };
+-            if (hero.cState.onGround && TryStoryLanding(hero, position, .4f, false, out var supported, out var support) &&
++            var onGround = hornetActive ? CoopContext.IsHornetOnGround?.Invoke() == true : hero.cState.onGround;
++            if (onGround && TryStoryLanding(hero, position, .4f, false, out var supported, out var support) &&
+                 Vector2.Distance(position, supported) < .5f) {
+                 footprint.Support = support;
+                 footprint.LocalSupportPosition = support.transform.InverseTransformPoint(supported);
+@@ -393,6 +396,7 @@ public sealed partial class CoopRuntime {
+             DeathPosition = new Vector3(m.X, m.Y, DeathPosition.z);
+             HeroController.instance.transform.position = DeathPosition;
+             Physics2D.SyncTransforms();
++            CoopContext.OnLocalHeroWarped?.Invoke(DeathPosition);
+             if (deathCamera != null) {
+                 var view = deathCamera.KeepWithinSceneBounds(DeathPosition);
+                 deathCamera.SnapTo(view.x, view.y); cameraPosition = deathCamera.transform.position;
+diff --git a/src/HollowConnect/VoluntaryObservation.cs b/src/HollowConnect/VoluntaryObservation.cs
+index a3a1331..87eec60 100644
+--- a/src/HollowConnect/VoluntaryObservation.cs
++++ b/src/HollowConnect/VoluntaryObservation.cs
+@@ -38,13 +38,20 @@ public sealed partial class CoopRuntime {
+     private bool CanStartObservation() {
+         if (!CanStartWarp || personalDeath != null || BossSettlementPending || observationReturn != null) return false;
+         var hero = HeroController.instance;
+-        var state = hero.cState;
+-        var body = hero.GetComponent<Rigidbody2D>();
+         var camera = GameCameras.instance?.cameraController;
++        bool bodyReady;
++        if (CoopContext.IsHornetActive?.Invoke() == true) {
++            bodyReady = CoopContext.IsHornetControlReady?.Invoke() == true &&
++                CoopContext.IsHornetOnGround?.Invoke() == true;
++        } else {
++            var state = hero.cState;
++            var body = hero.GetComponent<Rigidbody2D>();
++            bodyReady = state.onGround && !state.attacking && !state.dashing && !state.recoiling && !state.focusing &&
++                !state.bouncing && !state.shroomBouncing && !state.wallSliding &&
++                body != null && body.simulated && !body.isKinematic && body.gravityScale > 0 && !HeroBox.inactive;
++        }
+         return PlayerData.instance.health > 0 && !PlayerData.instance.GetBool("atBench") &&
+-            state.onGround && !state.attacking && !state.dashing && !state.recoiling && !state.focusing &&
+-            !state.bouncing && !state.shroomBouncing && !state.wallSliding &&
+-            body != null && body.simulated && !body.isKinematic && body.gravityScale > 0 && !HeroBox.inactive &&
++            bodyReady &&
+             camera != null && (camera.mode == CameraController.CameraMode.FOLLOWING || camera.mode == CameraController.CameraMode.LOCKED) &&
+             api.ClientManager is Hkmp.Game.Client.ClientManager manager && manager.SceneSnapshotReady;
+     }
+@@ -69,6 +76,7 @@ public sealed partial class CoopRuntime {
+     private string ObservationName => Peers.TryGetValue(ObservationTarget, out var peer) ? peer.State?.Name ?? "队友" : "队友";
+     private void HoldObservationBody() {
+         if (!observationBodyHeld || observationHero == null) return;
++        CoopContext.SetLocalHeroControlLocked?.Invoke(true);
+         observationHero.RelinquishControl(); observationHero.takeNoDamage = true; HeroBox.inactive = true;
+         var body = observationHero.GetComponent<Rigidbody2D>(); body.velocity = Vector2.zero; body.simulated = false;
+         if (UnitySceneManager.GetActiveScene().handle == observationSceneHandle) observationHero.transform.position = observationOrigin;
+@@ -80,6 +88,7 @@ public sealed partial class CoopRuntime {
+     private void ReleaseObservationBody() {
+         if (!observationBodyHeld) return;
+         observationBodyHeld = false;
++        CoopContext.SetLocalHeroControlLocked?.Invoke(false);
+         foreach (var pair in observationColliders) if (pair.Key != null) pair.Key.enabled = pair.Value;
+         observationColliders.Clear();
+         if (observationHero != null) {
+@@ -94,6 +103,7 @@ public sealed partial class CoopRuntime {
+         if (!Observing) return;
+         ReleaseObservationBody(); observationRenderers.Restore();
+         Observing = ObservationReturning = false;
++        if (!Down) CoopContext.SetLocalHeroHidden?.Invoke(false);
+         if (restoreInput && observationHero != null && observationHero == HeroController.instance &&
+             UnitySceneManager.GetActiveScene().handle == observationSceneHandle && !GameManager.instance.IsInSceneTransition) {
+             observationHero.RegainControl(); observationCamera?.PositionToHero(true);
+@@ -217,6 +227,7 @@ public sealed partial class CoopRuntime {
+         }
+         if (HeroController.instance == null) return;
+         observationRenderers.Hide(HeroController.instance.gameObject);
++        CoopContext.SetLocalHeroHidden?.Invoke(true);
+         if (ObservationReturning || Resetting) return;
+         if (!Connected) { observationOffline = true; RequestObservationReturn(); return; }
+         if (!CoopMod.Settings.VoluntaryObservation || UnitySceneManager.GetActiveScene().handle != observationSceneHandle ||
+diff --git a/src/HollowConnect/Wire.cs b/src/HollowConnect/Wire.cs
+index f2440e7..7664033 100644
+--- a/src/HollowConnect/Wire.cs
++++ b/src/HollowConnect/Wire.cs
+@@ -10,7 +10,8 @@ public enum Kind : byte { Hello, Welcome, Presence, Roster, Down, ShadeHit, Revi
+     BossDefeated, BossVictory, BossRecoveryRequest, BossRevived, RescueStatus, BenchRest, RescueAnchorRequest, RescueAnchor, RescueUnavailable,
+     SpectateRequest, Spectating, BossSettlementReady, DamageBegin, DamageHit, DamageEnd, DamageSnapshot,
+     LinkedHealthInit, LinkedHealthDelta, LinkedHealthState, LinkedHealthEnd,
+-    ObservationRequest, ObservationStarted, ObservationReturnRequest, ObservationReturn, ObservationReady, ObservationReturned, ObservationDenied }
++    ObservationRequest, ObservationStarted, ObservationReturnRequest, ObservationReturn, ObservationReady, ObservationReturned, ObservationDenied,
++    RemoteEntityHit }
+ 
+ public static class Wire {
+     // Reliable server-to-client audit request in the existing progress envelope.
+@@ -40,6 +41,10 @@ public sealed class Message : IPacketData {
+     public float X, Y, MapX, MapY;
+     public int Value;
+     public bool HasMap, IsReady;
++    public ulong EntityId;
++    public int AttackType;
++    public float Direction, Multiplier, MagnitudeMultiplier;
++    public bool IsExtraDamage;
+     public bool IsReliable => Kind != Kind.Presence && Kind != Kind.Roster;
+     public bool DropReliableDataIfNewerExists => false;
+     public void WriteData(IPacket p) {
+@@ -54,6 +59,11 @@ public sealed class Message : IPacketData {
+             p.Write(LinkedSaveMode); p.Write(LinkedRestStatus);
+         }
+         if (Kind == Kind.Presence || Kind == Kind.LinkedHealthDelta) p.Write(LinkedRestEpoch);
++        if (Kind == Kind.RemoteEntityHit) {
++            p.Write(EntityId); p.Write(AttackType);
++            p.Write(Direction); p.Write(Multiplier); p.Write(MagnitudeMultiplier);
++            p.Write(IsExtraDamage);
++        }
+     }
+     public void ReadData(IPacket p) {
+         Kind = (Kind)p.ReadByte(); Id = p.ReadUShort(); Target = p.ReadUShort(); Round = p.ReadUInt(); Serial = p.ReadUInt(); Aux = p.ReadUInt();
+@@ -67,9 +77,18 @@ public sealed class Message : IPacketData {
+             LinkedSaveMode = p.ReadInt(); LinkedRestStatus = p.ReadString();
+         }
+         if (Kind == Kind.Presence || Kind == Kind.LinkedHealthDelta) LinkedRestEpoch = p.ReadUInt();
++        if (Kind == Kind.RemoteEntityHit) {
++            EntityId = p.ReadULong(); AttackType = p.ReadInt();
++            Direction = p.ReadFloat(); Multiplier = p.ReadFloat(); MagnitudeMultiplier = p.ReadFloat();
++            IsExtraDamage = p.ReadBool();
++        }
+         if (!Enum.IsDefined(typeof(Kind), Kind) || Session.Length > 64 || Scene.Length > 128 || Name.Length > 128 || Key.Length > 128 ||
+             BossSequence.Length > 128 || BossDoor.Length > 128 || BossIndex < 0 || BossIndex > 256 || BossBindings < 0 || BossBindings > 15 || BossLevel < -1 || BossLevel > 2 || BossPlan.Length > 24576 || BossStatueKey.Length > 128 || BossReturnGate.Length > 128 || BossReturnScene.Length > 128 ||
+-            LinkedHealth < -100 || LinkedHealth > 100 || LinkedMaxHealth < 0 || LinkedMaxHealth > 64 || LinkedMaskPieces < 0 || LinkedMaskPieces > 16 || LinkedBonusMasks < 0 || LinkedBonusMasks > 10 || LinkedSaveMode < 0 || LinkedSaveMode > 2 || LinkedRestStatus.Length > 8192)
++            LinkedHealth < -100 || LinkedHealth > 100 || LinkedMaxHealth < 0 || LinkedMaxHealth > 64 || LinkedMaskPieces < 0 || LinkedMaskPieces > 16 || LinkedBonusMasks < 0 || LinkedBonusMasks > 10 || LinkedSaveMode < 0 || LinkedSaveMode > 2 || LinkedRestStatus.Length > 8192 ||
++            Kind == Kind.RemoteEntityHit && (EntityId == 0 || Value < 1 || Value > 1000 || AttackType < 0 || AttackType > 32 ||
++                float.IsNaN(Direction) || float.IsInfinity(Direction) ||
++                float.IsNaN(Multiplier) || float.IsInfinity(Multiplier) || Multiplier < 0 || Multiplier > 20 ||
++                float.IsNaN(MagnitudeMultiplier) || float.IsInfinity(MagnitudeMultiplier) || MagnitudeMultiplier < 0 || MagnitudeMultiplier > 10))
+             throw new FormatException("Invalid HollowConnect message");
+     }
+ }
+diff --git a/tests/Program.cs b/tests/Program.cs
+index 17ac608..91a75a4 100644
+--- a/tests/Program.cs
++++ b/tests/Program.cs
+@@ -104,6 +104,7 @@ internal static class Program {
+         RescueRulesTests.Register(Test);
+         RescueAnchorTests.Register(Test);
+         UdpSendContentionTests.Register(Test);
++        HornetCoopTests.Register(Test);
+         foreach (var interval in new[] { .017f, .05f, .1f }) Test("player position history smooths jittered cadence " + interval, () => {
+             var h = new Hkmp.Fsm.PositionHistory(); h.Add(UnityEngine.Vector3.zero, 0);
+             var jitter = new[] { .75f, 1.25f, 1f, .9f, 1.1f };
+diff --git a/tests/SteamBridgeTests.cs b/tests/SteamBridgeTests.cs
+index 70a3998..de1e7e3 100644
+--- a/tests/SteamBridgeTests.cs
++++ b/tests/SteamBridgeTests.cs
+@@ -4,6 +4,7 @@ using System.Collections.Generic;
+ using System.Linq;
+ using System.Net;
+ using System.Net.Sockets;
++using System.Runtime.InteropServices;
+ using System.Threading;
+ using System.Threading.Tasks;
+ using HollowConnect.Steam;
+@@ -72,6 +73,8 @@ internal static class SteamBridgeTests {
+         test("Steam bridge preserves UDP boundaries loss semantics and local endpoint ownership", Relay);
+         test("Steam bridge five real DTLS clients remain isolated and rehost with fresh aliases", Dtls);
+         test("Steam listener binds loopback while existing direct listener still binds any address", BindAddresses);
++        test("Steam bridge loopback socket falls back safely when alias binding fails", LoopbackFallback);
++        test("NetServer isolates loopback client throttling by endpoint while grouping remote IPs", LoopbackThrottleIsolation);
+     }
+ 
+     private static void Protocol() {
+@@ -138,12 +141,17 @@ internal static class SteamBridgeTests {
+                 host.TryAdd(remote); client.Pump(); host.Pump(); client.Pump();
+                 Check(client.State == SteamBridgeClientState.Ready, "Handshake");
+                 var target = new IPEndPoint(IPAddress.Loopback, client.LocalPort);
+-                local.SendTo(new byte[] {1, 2, 3}, target); client.Pump(); host.Pump();
+                 var buffer = new byte[1500];
+-                Check(SteamBridgeUdp.TryReceive(server, buffer, out var count, out var peer) && count == 3 && buffer[2] == 3, "Boundary changed");
+-                Check(peer.Address.ToString() != "127.0.0.1" && IPAddress.IsLoopback(peer.Address), "Peer alias missing");
+-                server.SendTo(new byte[] {7, 8}, peer); host.Pump(); client.Pump();
+-                Check(SteamBridgeUdp.TryReceive(local, buffer, out count, out _) && count == 2 && buffer[0] == 7, "Reply lost");
++                int count = 0;
++                IPEndPoint peer = null;
++                local.SendTo(new byte[] {1, 2, 3}, target);
++                Check(SpinWait.SpinUntil(() => { client.Pump(); host.Pump(); return SteamBridgeUdp.TryReceive(server, buffer, out count, out peer); }, 1000) && count == 3 && buffer[2] == 3, "Boundary changed");
++                if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
++                    Check(IPAddress.Loopback.Equals(peer.Address), "macOS loopback address mismatch");
++                else
++                    Check(IPAddress.IsLoopback(peer.Address), "Peer loopback missing");
++                server.SendTo(new byte[] {7, 8}, peer);
++                Check(SpinWait.SpinUntil(() => { host.Pump(); client.Pump(); return SteamBridgeUdp.TryReceive(local, buffer, out count, out _); }, 1000) && count == 2 && buffer[0] == 7, "Reply lost");
+                 rogue.SendTo(new byte[] {44}, target); client.Pump(); host.Pump();
+                 Check(server.Available == 0, "Second local endpoint hijacked bridge");
+                 link.DropNextUnreliable = true;
+@@ -161,8 +169,10 @@ internal static class SteamBridgeTests {
+         for (var round = 0; round < 2; round++) {
+             var server = new DtlsServer();
+             var seen = new ConcurrentDictionary<string, byte>();
++            var isOsx = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
+             server.DataReceivedEvent += (peer, bytes, count) => {
+-                seen.TryAdd(peer.EndPoint.Address.ToString(), 0); peer.DtlsTransport.Send(bytes, 0, count);
++                seen.TryAdd(isOsx ? peer.EndPoint.ToString() : peer.EndPoint.Address.ToString(), 0);
++                peer.DtlsTransport.Send(bytes, 0, count);
+             };
+             server.Start(0, IPAddress.Loopback);
+             var limits = new SteamBridgeLimits {SocketLingerMs = 0};
+@@ -189,7 +199,7 @@ internal static class SteamBridgeTests {
+                     }
+                 }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+                 Check(Task.WaitAll(jobs, 20000), "DTLS bridge timeout");
+-                Check(seen.Count == 5 && seen.Keys.All(a => !aliases.Contains(a)), "Alias reused between peers/rehosts");
++                Check(seen.Count == 5 && (isOsx || seen.Keys.All(a => !aliases.Contains(a))), "Alias reused between peers/rehosts");
+                 foreach (var alias in seen.Keys) aliases.Add(alias);
+             } finally {
+                 foreach (var client in clients) client.Disconnect();
+@@ -209,4 +219,50 @@ internal static class SteamBridgeTests {
+             Check(((IPEndPoint)((Socket)field.GetValue(server)).LocalEndPoint).Address.Equals(IPAddress.Any), "Direct listener binding changed");
+         } finally { server.Stop(); }
+     }
++    private static void LoopbackFallback() {
++        using (var isolated = SteamBridgeUdp.CreateLoopbackSocket(isolatedPeer: true)) {
++            var ep = (IPEndPoint)isolated.LocalEndPoint;
++            Check(IPAddress.IsLoopback(ep.Address) && ep.Port > 0, "Isolated loopback socket must bind loopback");
++            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
++                Check(IPAddress.Loopback.Equals(ep.Address), "macOS must bind 127.0.0.1 directly");
++        }
++        // TEST-NET-3 address is unassignable on local interfaces; fallback must bind 127.0.0.1 cleanly.
++        var unassignable = IPAddress.Parse("203.0.113.1");
++        using (var fallback = SteamBridgeUdp.CreateLoopbackSocketOnAddress(unassignable, fallbackToLoopback: true)) {
++            var ep = (IPEndPoint)fallback.LocalEndPoint;
++            Check(IPAddress.Loopback.Equals(ep.Address) && ep.Port > 0, "Fallback socket must bind 127.0.0.1");
++        }
++        var threw = false;
++        try {
++            using var _ = SteamBridgeUdp.CreateLoopbackSocketOnAddress(unassignable, fallbackToLoopback: false);
++        } catch (SocketException) {
++            threw = true;
++        }
++        Check(threw, "Unassignable address without fallback must throw SocketException");
++    }
++    private static void LoopbackThrottleIsolation() {
++        var peerA = new IPEndPoint(IPAddress.Loopback, 40001);
++        var peerB = new IPEndPoint(IPAddress.Loopback, 40002);
++        var keyA = NetServer.GetThrottleKey(peerA);
++        var keyB = NetServer.GetThrottleKey(peerB);
++        Check(!Equals(keyA, keyB) && keyA.Port == 40001 && keyB.Port == 40002,
++            "Loopback peers on different ports must have distinct throttle keys");
++
++        var aliasA = new IPEndPoint(IPAddress.Parse("127.0.0.2"), 40001);
++        var aliasB = new IPEndPoint(IPAddress.Parse("127.0.0.2"), 40002);
++        Check(!Equals(NetServer.GetThrottleKey(aliasA), NetServer.GetThrottleKey(aliasB)),
++            "Loopback alias peers on different ports must stay isolated");
++
++        var v6A = new IPEndPoint(IPAddress.IPv6Loopback, 40001);
++        var v6B = new IPEndPoint(IPAddress.IPv6Loopback, 40002);
++        Check(!Equals(NetServer.GetThrottleKey(v6A), NetServer.GetThrottleKey(v6B)),
++            "IPv6 loopback peers must stay isolated by port");
++
++        var remoteA = new IPEndPoint(IPAddress.Parse("198.51.100.10"), 40001);
++        var remoteB = new IPEndPoint(IPAddress.Parse("198.51.100.10"), 40002);
++        var remoteKeyA = NetServer.GetThrottleKey(remoteA);
++        var remoteKeyB = NetServer.GetThrottleKey(remoteB);
++        Check(Equals(remoteKeyA, remoteKeyB) && remoteKeyA.Port == 0,
++            "Non-loopback peers on same IP must share a port-0 throttle key");
++    }
+ }

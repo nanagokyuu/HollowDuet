@@ -1,0 +1,1278 @@
+diff --git a/Source/Mod/HornetInHallownest.cs b/Source/Mod/HornetInHallownest.cs
+index 8236d4f..268c9b6 100644
+--- a/Source/Mod/HornetInHallownest.cs
++++ b/Source/Mod/HornetInHallownest.cs
+@@ -80,6 +80,8 @@ public class HornetInHallownest() : Mod("HornetInHallownest"),
+ 
+     public List<IMenuMod.MenuEntry> GetMenuData(IMenuMod.MenuEntry? toggleButtonEntry) {
+         return [
++            GetBoolMenu("Maxed Hornet", "Max health (10), silk (18), needle/pouch/kit (4), all skills, crests, slots and tools.",
++                s => s.MaxedHornet, (s, v) => s.MaxedHornet = v, ApplyMaxedHornetSetting),
+             GetBoolMenu("Unlock all crests", "All crests are usable from the start. Can be disabled later.",
+                 s => s.UnlockAllCrests, (s, v) => s.UnlockAllCrests = v, () => ProgressionModule.Apply()),
+             GetBoolMenu("Unlock all tools", "All tools are usable fom the start. Can be disabled later.",
+@@ -91,6 +93,17 @@ public class HornetInHallownest() : Mod("HornetInHallownest"),
+         ];
+     }
+ 
++    private static void ApplyMaxedHornetSetting() {
++        PlayerDataSyncModule.SyncHkToSs();
++        ProgressionModule.Apply();
++        if (PlayerDataSyncModule.IsMaxedHornet && Silksong::PlayerData.instance is { } ss) {
++            ss.health = ss.maxHealth;
++        }
++        HudRefresh.ResetHealthHud();
++        HudRefresh.RefreshMaxSilkHud();
++        ToolItemManagerBootstrap.RefreshBoundAttackTools();
++    }
++
+     public bool ToggleButtonInsideMenu => true;
+ 
+     public void Unload() {
+diff --git a/Source/Modules/Abilities/PlayerDataSyncModule.cs b/Source/Modules/Abilities/PlayerDataSyncModule.cs
+index ed3801a..900c6a5 100644
+--- a/Source/Modules/Abilities/PlayerDataSyncModule.cs
++++ b/Source/Modules/Abilities/PlayerDataSyncModule.cs
+@@ -39,36 +39,25 @@ public sealed class PlayerDataSyncModule : ModuleBase {
+         },
+         // Any silk skill sets hasSilkSpecial
+         ["fireballLevel"] = (ss, v) => {
+-            // Silkspear
+-            if (v >= 1) {
+-                ss.hasNeedleThrow = true;
+-                ss.hasSilkSpecial = true;
+-            }
+-
+-            if (v >= 2) ss.hasSilkCharge = true; // Sharpdart
++            ss.hasNeedleThrow = v >= 1; // Silkspear
++            ss.hasSilkCharge = v >= 2; // Sharpdart
++            ss.hasSilkSpecial = ss.hasNeedleThrow || ss.hasParry || ss.hasThreadSphere;
+         },
+         ["quakeLevel"] = (ss, v) => {
+-            // Cross Stitch
+-            if (v >= 1) {
+-                ss.hasParry = true;
+-                ss.hasSilkSpecial = true;
+-            }
+-
+-            if (v >= 2) ss.hasSilkBomb = true; // Rune Rage
++            ss.hasParry = v >= 1; // Cross Stitch
++            ss.hasSilkBomb = v >= 2; // Rune Rage
++            ss.hasSilkSpecial = ss.hasNeedleThrow || ss.hasParry || ss.hasThreadSphere;
+         },
+         ["screamLevel"] = (ss, v) => {
+-            // Thread Storm
+-            if (v >= 1) {
+-                ss.hasThreadSphere = true;
+-                ss.hasSilkSpecial = true;
+-            }
+-
+-            if (v >= 2) ss.hasSilkBossNeedle = true; // Pale Nails
++            ss.hasThreadSphere = v >= 1; // Thread Storm
++            ss.hasSilkBossNeedle = v >= 2; // Pale Nails
++            ss.hasSilkSpecial = ss.hasNeedleThrow || ss.hasParry || ss.hasThreadSphere;
+         },
+-        // mask capacity (not current HP)
++        // mask capacity (clamp current HP if switching down from MaxedHornet)
+         ["maxHealthBase"] = (ss, v) => {
+             ss.maxHealthBase = v;
+             ss.maxHealth = v;
++            if (ss.health > v) ss.health = v;
+         },
+         // Soul Vessel progression -> silk spools (9 -> 18)
+         ["MPReserveMax"] = (ss, v) => RecomputeSilk(ss, mpReserveMax: v),
+@@ -77,6 +66,8 @@ public sealed class PlayerDataSyncModule : ModuleBase {
+ 
+     public override string Id => "playerdata-sync";
+ 
++    internal static bool IsMaxedHornet => HornetInHallownest.LoadedInstance?.GlobalSettings.MaxedHornet == true;
++
+     public override void Initialize() {
+         ModHooks.SetPlayerBoolHook += OnSetBool;
+         ModHooks.SetPlayerIntHook += OnSetInt;
+@@ -90,12 +81,52 @@ public sealed class PlayerDataSyncModule : ModuleBase {
+     internal static void SyncHkToSs() {
+         var hk = PlayerData.instance;
+         var ss = SPlayerData.instance;
++        if (IsMaxedHornet) {
++            ApplyMaxedStats(ss);
++            return;
++        }
+         foreach (var kv in bools) kv.Value(ss, hk.GetBool(kv.Key));
+         foreach (var kv in ints) kv.Value(ss, hk.GetInt(kv.Key));
+         // Plain Needolin does nothing in HK, so it's always there.
+         ss.hasNeedolin = true;
+     }
+ 
++    internal static void ApplyMaxedStats(SPlayerData ss) {
++        ss.bindCutscenePlayed = true;
++        ss.maxHealthBase = 10;
++        ss.maxHealth = 10;
++        if (ss.health <= 0 || ss.health > 10 || ss.atBench) ss.health = 10;
++
++        ss.silkMax = 18;
++        ss.IsSilkSpoolBroken = false;
++        ss.silkRegenMax = 3;
++
++        ss.nailUpgrades = 4;
++        ss.ToolPouchUpgrades = 4;
++        ss.ToolKitUpgrades = 4;
++
++        ss.hasDash = true;
++        ss.hasWalljump = true;
++        ss.hasDoubleJump = true;
++        ss.hasBrolly = true;
++        ss.hasHarpoonDash = true;
++        ss.hasSuperJump = true;
++        ss.hasChargeSlash = true;
++        ss.hasNeedolin = true;
++        ss.hasNeedolinMemoryPowerup = true;
++        ss.UnlockedFastTravelTeleport = true;
++        ss.hasJournal = true;
++        ss.hasQuill = true;
++
++        ss.hasSilkSpecial = true;
++        ss.hasNeedleThrow = true;
++        ss.hasSilkCharge = true;
++        ss.hasParry = true;
++        ss.hasSilkBomb = true;
++        ss.hasThreadSphere = true;
++        ss.hasSilkBossNeedle = true;
++    }
++
+     // HK's 3 nail arts + Shade Cloak fill Hornet's leftover unlocks: 1st art -> charge attack; the rest (2nd art, 3rd
+     // art, Shade Cloak) each add a silk-heart regen tier (silkRegenMax 0-3). Params override HK PD for the field being set
+     // right now (the SetBool hook fires before the write, so HK PD is stale for that one); null => read HK.
+@@ -128,12 +159,14 @@ public sealed class PlayerDataSyncModule : ModuleBase {
+     }
+ 
+     private static bool OnSetBool(string name, bool orig) {
++        if (IsMaxedHornet) return orig;
+         var ss = SPlayerData.instance;
+         if (bools.TryGetValue(name, out var apply)) apply(ss, orig);
+         return orig;
+     }
+ 
+     private static int OnSetInt(string name, int orig) {
++        if (IsMaxedHornet) return orig;
+         var ss = SPlayerData.instance;
+         if (!ints.TryGetValue(name, out var apply)) return orig;
+         apply(ss, orig);
+diff --git a/Source/Modules/Abilities/ProgressionModule.cs b/Source/Modules/Abilities/ProgressionModule.cs
+index ddcf964..da0aa02 100644
+--- a/Source/Modules/Abilities/ProgressionModule.cs
++++ b/Source/Modules/Abilities/ProgressionModule.cs
+@@ -269,10 +269,11 @@ public sealed class ProgressionModule : ModuleBase {
+         if (pd == null || ss == null) return;
+ 
+         var settings = HornetInHallownest.LoadedInstance?.GlobalSettings;
++        var maxed = settings?.MaxedHornet == true;
+         ss.SeenToolGetPrompt = true;
+         ss.SeenToolWeaponGetPrompt = true;
+ 
+-        var allTools = pd.bossRushMode || settings?.UnlockAllTools == true;
++        var allTools = maxed || pd.bossRushMode || settings?.UnlockAllTools == true;
+         var earnedTools = new HashSet<string>(ToolRules.Where(r => allTools || r.IsEarned(pd)).Select(r => r.Reward));
+ 
+         if (!allTools) KeepOneSilkshot(earnedTools);
+@@ -304,7 +305,7 @@ public sealed class ProgressionModule : ModuleBase {
+                 SetHidden(tool, replaced);
+         }
+ 
+-        var allCrests = settings?.UnlockAllCrests == true;
++        var allCrests = maxed || settings?.UnlockAllCrests == true;
+         var earnedCrests = new HashSet<string>(CrestRules.Where(r => allCrests || r.IsEarned(pd)).Select(r => r.Reward));
+ 
+         foreach (var crest in SToolItemManager.GetAllCrests()) {
+@@ -318,6 +319,8 @@ public sealed class ProgressionModule : ModuleBase {
+             }
+         }
+ 
++        if (maxed) UnlockAllCrestSlots();
++
+         if (SToolItemManager.GetCrestByName(ss.CurrentCrestID) is not { IsVisible: true }) {
+             var hunter = SToolItemManager.GetCrestByName(StartingCrest);
+             while (hunter.IsUpgradedVersionUnlocked) hunter = hunter.upgradedVersion;
+@@ -325,8 +328,8 @@ public sealed class ProgressionModule : ModuleBase {
+         }
+ 
+         var notches = pd.GetInt(nameof(PlayerData.charmSlots));
+-        var extraBlueSlot = notches >= ExtraBlueSlotNotches;
+-        var extraYellowSlot = notches >= ExtraYellowSlotNotches;
++        var extraBlueSlot = maxed || notches >= ExtraBlueSlotNotches;
++        var extraYellowSlot = maxed || notches >= ExtraYellowSlotNotches;
+         var extraSlotCount = (ss.UnlockedExtraBlueSlot ? 1 : 0) + (ss.UnlockedExtraYellowSlot ? 1 : 0);
+         if (showPopups && extraBlueSlot && !ss.UnlockedExtraBlueSlot)
+             ShowExtraSlotMsg(Silksong::ToolItemType.Blue, ++extraSlotCount);
+@@ -334,7 +337,7 @@ public sealed class ProgressionModule : ModuleBase {
+             ShowExtraSlotMsg(Silksong::ToolItemType.Yellow, ++extraSlotCount);
+         ss.UnlockedExtraBlueSlot = extraBlueSlot;
+         ss.UnlockedExtraYellowSlot = extraYellowSlot;
+-        var sylphsong = SylphsongRule.IsEarned(pd);
++        var sylphsong = maxed || SylphsongRule.IsEarned(pd);
+         if (showPopups && sylphsong && !ss.HasBoundCrestUpgrader)
+             ShowPowerUpMsg(Silksong::PowerUpGetMsg.PowerUps.EvaHeal);
+         ss.HasBoundCrestUpgrader = sylphsong;
+@@ -402,6 +405,29 @@ public sealed class ProgressionModule : ModuleBase {
+         crest.SaveData = data;
+     }
+ 
++    private static void UnlockAllCrestSlots() {
++        foreach (var crest in SToolItemManager.GetAllCrests()) {
++            if (!crest || !crest.IsUnlocked || crest.Slots == null) continue;
++            var data = crest.SaveData;
++            data.Slots ??= new List<Silksong::ToolCrestsData.SlotData>(crest.Slots.Length);
++            var changed = false;
++            while (data.Slots.Count < crest.Slots.Length) {
++                data.Slots.Add(default);
++                changed = true;
++            }
++            for (var i = 0; i < crest.Slots.Length; i++) {
++                if (!crest.Slots[i].IsLocked) continue;
++                var slot = data.Slots[i];
++                if (!slot.IsUnlocked) {
++                    slot.IsUnlocked = true;
++                    data.Slots[i] = slot;
++                    changed = true;
++                }
++            }
++            if (changed) crest.SaveData = data;
++        }
++    }
++
+     internal static int EarnedMemoryLockets(PlayerData pd) =>
+         Math.Max(0, pd.GetInt(nameof(PlayerData.charmSlots)) - BaseCharmNotches) + LocketRules.Count(r => r.IsEarned(pd));
+ 
+diff --git a/Source/Modules/Bridges/HeroSwitch.cs b/Source/Modules/Bridges/HeroSwitch.cs
+index 6c42ee1..a5b1f5e 100644
+--- a/Source/Modules/Bridges/HeroSwitch.cs
++++ b/Source/Modules/Bridges/HeroSwitch.cs
+@@ -1,5 +1,7 @@
++extern alias Silksong;
+ using HornetInHallownest.Bootstrap;
+ using HornetInHallownest.Modules.Hero;
++using HornetInHallownest.Modules.Hkmp;
+ using HornetInHallownest.Util;
+ using Modding;
+ using UnityEngine;
+@@ -160,11 +162,21 @@ internal static class HeroSwitch {
+         }
+ 
+         // Dialogues and cutscenes own the active hero until they end; the other hero would walk off mid-sequence.
+-        if (PlayerData.instance.disablePause) {
++        if (PlayerData.instance.disablePause || Silksong::PlayerData.instance?.disablePause == true) {
+             Log.Debug("[HeroSwitch] hero switch ignored while pausing is disabled");
+             return;
+         }
+ 
++        if (HornetSpawner.Hornet is { cState: { dead: true } or { hazardDeath: true } }) {
++            Log.Debug("[HeroSwitch] hero switch ignored while Hornet is dead");
++            return;
++        }
++
++        if (HollowConnectBridge.IsCoopHeroSwitchBlocked()) {
++            Log.Debug("[HeroSwitch] hero switch ignored while coop state blocks switching");
++            return;
++        }
++
+         Toggle();
+     }
+ }
+diff --git a/Source/Modules/Bridges/HornetSpawner.cs b/Source/Modules/Bridges/HornetSpawner.cs
+index 261374e..977c70a 100644
+--- a/Source/Modules/Bridges/HornetSpawner.cs
++++ b/Source/Modules/Bridges/HornetSpawner.cs
+@@ -157,6 +157,7 @@ public sealed class HornetSpawner : ModuleBase {
+         hornet = heroController;
+ 
+         PlayerDataSyncModule.SyncHkToSs();
++        if (PlayerDataSyncModule.IsMaxedHornet) Silksong::PlayerData.instance.health = 10;
+ 
+         ProgressionModule.Apply();
+ 
+diff --git a/Source/Modules/Damage/HitBridgeModule.cs b/Source/Modules/Damage/HitBridgeModule.cs
+index 3a52f25..7fab197 100644
+--- a/Source/Modules/Damage/HitBridgeModule.cs
++++ b/Source/Modules/Damage/HitBridgeModule.cs
+@@ -2,6 +2,7 @@ extern alias Silksong;
+ using System;
+ using System.Collections.Generic;
+ using HornetInHallownest.Core;
++using HornetInHallownest.Modules.Hkmp;
+ using HornetInHallownest.Util;
+ using HutongGames.PlayMaker;
+ using UnityEngine;
+@@ -28,6 +29,8 @@ public sealed class HitBridgeModule : ModuleBase {
+     private static Silksong::DamageEnemies? currentDamager;
+     private static Fsm? damagerFsm;
+     internal static SHitInstance? ForwardedHit;
++    internal static HealthManager? ForwardedTargetHm;
++    internal static bool ForwardedHitTookDamage;
+ 
+     private static readonly int tinkerLayer = LayerMask.NameToLayer("Tinker");
+     private static readonly int dreamShieldMask = LayerMask.GetMask("Orbit Shield");
+@@ -53,6 +56,7 @@ public sealed class HitBridgeModule : ModuleBase {
+             typeof(SHitInstance));
+         // HK enemy hits call HeroController.instance.SoulGain, redirect to Hornet's SilkGain when active.
+         Detour(typeof(HeroController), nameof(HeroController.SoulGain), OnSoulGain);
++        Detour(typeof(HealthManager), "TakeDamage", OnHkHealthManagerTakeDamage, typeof(HitInstance));
+         Detour(typeof(EnemyBullet), nameof(EnemyBullet.OnEnable), OnEnemyBulletEnable);
+         Detour(typeof(ActionHelpers), nameof(ActionHelpers.LayerArrayToLayerMask), OnLayerArrayToLayerMask);
+ 
+@@ -206,6 +210,12 @@ public sealed class HitBridgeModule : ModuleBase {
+         else if (ForwardedHit is { } hit) hero.SilkGain(hit);
+         else hero.SilkGain();
+     }
++
++    private static void OnHkHealthManagerTakeDamage(Action<HealthManager, HitInstance> orig, HealthManager self, HitInstance hit) {
++        var track = ForwardedHit != null && self == ForwardedTargetHm;
++        orig(self, hit);
++        if (track) ForwardedHitTookDamage = true;
++    }
+ }
+ 
+ internal sealed class HkEnemyHitBridge : SHealthManager {
+@@ -237,6 +247,14 @@ internal sealed class HkEnemyHitBridge : SHealthManager {
+     }
+ 
+     internal void ForwardExtraDamage(SHitInstance si) {
++        var targetGo = Responder is Component c ? c.gameObject : gameObject;
++        if (HollowConnectBridge.TryForwardClientEntityHit(
++                targetGo, si.DamageDealt, (int)AttackTypes.Generic, 0f, 1f, 1f, true))
++            return;
++
++        if (HollowConnectBridge.TryApplyLocalExtraDamage(targetGo, si.DamageDealt))
++            return;
++
+         Responder.Hit(new HitInstance {
+             Source = gameObject,
+             AttackType = AttackTypes.Generic,
+@@ -249,7 +267,7 @@ internal sealed class HkEnemyHitBridge : SHealthManager {
+     internal SIHit.HitResponse ForwardHit(SHitInstance si) {
+         var isUnhandledAttackType = (int)si.AttackType > (int)AttackTypes.NailBeam;
+         var attackType = si is { AttackType: SAttackTypes.Heavy, IsNailTag: true } ? AttackTypes.Nail
+-            : isUnhandledAttackType ? AttackTypes.Generic
++            : isUnhandledAttackType || si.AttackType == SAttackTypes.Generic ? AttackTypes.Spell
+             : (AttackTypes)si.AttackType;
+         var isPiercingNail = attackType == AttackTypes.Nail && (si.SpecialType & SSpecialTypes.Piercer) != 0;
+ 
+@@ -270,16 +288,39 @@ internal sealed class HkEnemyHitBridge : SHealthManager {
+         };
+         var hm = Responder as HealthManager;
+         var previousHp = hm ? hm.hp : 0;
++        var targetGo = Responder is Component c ? c.gameObject : gameObject;
++
++        var prevForwardedHit = HitBridgeModule.ForwardedHit;
++        var prevTargetHm = HitBridgeModule.ForwardedTargetHm;
++        var prevTookDamage = HitBridgeModule.ForwardedHitTookDamage;
+         HitBridgeModule.ForwardedHit = si;
++        HitBridgeModule.ForwardedTargetHm = hm;
++        HitBridgeModule.ForwardedHitTookDamage = false;
++        bool tookDamage;
++        var forwardedToHost = false;
+         try {
+             Responder.Hit(hkHit);
++            tookDamage = !hm || HitBridgeModule.ForwardedHitTookDamage;
++            if (tookDamage) {
++                forwardedToHost = HollowConnectBridge.TryForwardClientEntityHit(
++                    targetGo,
++                    hkHit.DamageDealt,
++                    (int)hkHit.AttackType,
++                    hkHit.Direction,
++                    hkHit.Multiplier,
++                    hkHit.MagnitudeMultiplier,
++                    false);
++            }
+         } finally {
+-            HitBridgeModule.ForwardedHit = null;
++            HitBridgeModule.ForwardedHit = prevForwardedHit;
++            HitBridgeModule.ForwardedTargetHm = prevTargetHm;
++            HitBridgeModule.ForwardedHitTookDamage = prevTookDamage;
+         }
+ 
+         // Lag hits, such as Flintslate's fire, start only while the HealthManager's own hp is above 0.
+         hp = hm ? hm.hp : 1;
+-        if (!hm || hm.hp < previousHp) {
++        var dealtDamage = !hm || (forwardedToHost ? tookDamage : hm.hp < previousHp);
++        if (dealtDamage) {
+             if (si.PoisonDamageTicks > 0)
+                 tagTaker.AddDamageTagToStack(Silksong::GlobalSettings.Gameplay.PoisonPouchDamageTag,
+                     si.PoisonDamageTicks);
+@@ -287,10 +328,11 @@ internal sealed class HkEnemyHitBridge : SHealthManager {
+                 tagTaker.AddDamageTagToStack(Silksong::GlobalSettings.Gameplay.ZapDamageTag, si.ZapDamageTicks);
+         }
+ 
+-        if (hm) RewardHero(si);
++        if (hm && tookDamage) RewardHero(si);
+ 
+         // HK gives silk only for nail hits, and a piercing one (the Beast Crest's rage slashes) reaches it as a spell.
+-        if (isPiercingNail && hm && hm.hp < previousHp) Silksong::HeroController.instance.SilkGain(si);
++        if (isPiercingNail && hm && (forwardedToHost ? tookDamage : hm.hp < previousHp))
++            Silksong::HeroController.instance.SilkGain(si);
+ 
+         if (si.Source && !(nonBouncer && nonBouncer.active)) {
+             Silksong::FSMUtility.SendEventToGameObject(si.Source, "HIT LANDED");
+diff --git a/Source/Modules/Hero/KnightPresence.cs b/Source/Modules/Hero/KnightPresence.cs
+index af250b1..c6e6c9c 100644
+--- a/Source/Modules/Hero/KnightPresence.cs
++++ b/Source/Modules/Hero/KnightPresence.cs
+@@ -18,6 +18,10 @@ internal sealed class KnightPresence : HeroPresence {
+         Transform? vignette = null;
+         Renderer? heroLight = null;
+         if (go.TryGetComponent<HeroController>(out var hk)) {
++            // Cancel any mid-swing Knight slash before freezing animators so its PolygonCollider2D never sticks active.
++            hk.CancelAttack();
++            foreach (var slash in go.GetComponentsInChildren<NailSlash>(true))
++                slash.CancelAttack();
+             // Only HK FallCheck cancels rumble
+             hk.CancelFallEffects();
+             hk.enabled = false;
+@@ -33,16 +37,18 @@ internal sealed class KnightPresence : HeroPresence {
+         // darkens dark rooms through it, for both heroes. So does Spawn Grimmchild, which spawns the Grimmchild at the
+         // "Hero" global, Hornet, while her Grimmchild tool is on.
+         foreach (var fsm in go.GetComponentsInChildren<PlayMakerFSM>(true))
+-            if (fsm.enabled && fsm != vignetteFsm && fsm.FsmName != "Spawn Grimmchild") {
++            if (fsm.enabled && fsm.gameObject.activeInHierarchy && fsm != vignetteFsm &&
++                fsm.FsmName != "Spawn Grimmchild" && fsm.FsmName != "damages_enemy") {
+                 fsm.enabled = false;
+                 disabledByUs.Add(fsm);
+             }
+ 
+         // An effect playing at the switch freezes mid-animation (his animators are paused) and never hides itself, and he
+-        // stands on Hornet, so hide his child renderers too (Monarch Wings stuck behind her). The vignette and his light
+-        // stay: they light dark rooms for both heroes.
++        // stands on Hornet, so hide his active child renderers too (Monarch Wings stuck behind her). Keep inactive
++        // attack/spell template children untouched so HKMP's remote Knight effects clone them intact.
+         foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+-            if (r.enabled && r.gameObject != go && r != heroLight && !(vignette && r.transform.IsChildOf(vignette))) {
++            if (r.enabled && r.gameObject.activeInHierarchy && r.gameObject != go && r != heroLight &&
++                !(vignette && r.transform.IsChildOf(vignette))) {
+                 r.enabled = false;
+                 hiddenByUs.Add(r);
+             }
+diff --git a/Source/Modules/Hkmp/HkmpInternals.cs b/Source/Modules/Hkmp/HkmpInternals.cs
+index d2e6276..643c78b 100644
+--- a/Source/Modules/Hkmp/HkmpInternals.cs
++++ b/Source/Modules/Hkmp/HkmpInternals.cs
+@@ -22,7 +22,7 @@ internal sealed class HkmpInternals : IDisposable {
+ 
+     private readonly Hook sendHook;
+     private readonly Hook receiveHook;
+-    private readonly Hook skinHook;
++    private readonly Hook? skinHook;
+ 
+     private Vector3 publishedPosition;
+     private float publishedScaleX;
+@@ -62,11 +62,23 @@ internal sealed class HkmpInternals : IDisposable {
+             (ReceiveAnimationOrig orig, object self, ushort id, int clipId, int frame, bool[]? effectInfo) => {
+                 if (!animationEntryReceived(id, clipId, frame, effectInfo)) orig(self, id, clipId, frame, effectInfo);
+             });
+-        skinHook = new(
+-            asm.GetType("Hkmp.Game.Client.Skin.SkinManager", true).GetMethodInfo("UpdatePlayerSkin")!,
+-            (UpdateSkinOrig orig, object self, GameObject playerObject, byte skinId) => {
+-                if (!skipHkmpSkin(playerObject)) orig(self, playerObject, skinId);
+-            });
++        var updatePlayerSkin = asm.GetType("Hkmp.Game.Client.Skin.SkinManager", true).GetMethodInfo("UpdatePlayerSkin")!;
++        skinHook = updatePlayerSkin.GetParameters().Length switch {
++            2 => new(updatePlayerSkin,
++                (UpdateSkinOrig orig, object self, GameObject playerObject, byte skinId) => {
++                    if (!skipHkmpSkin(playerObject)) orig(self, playerObject, skinId);
++                }),
++            4 => new(updatePlayerSkin,
++                (UpdateSkin4Orig orig, object self, GameObject playerObject, byte skinId, string customSkinId, GameObject skinRoot) => {
++                    if (!skipHkmpSkin(playerObject)) orig(self, playerObject, skinId, customSkinId, skinRoot);
++                }),
++            var n => LogUnsupportedSkinHook(n),
++        };
++    }
++
++    private static Hook? LogUnsupportedSkinHook(int parameterCount) {
++        Log.Error($"[hkmp] Unsupported SkinManager.UpdatePlayerSkin parameter count: {parameterCount}");
++        return null;
+     }
+ 
+     internal bool Connected => api.NetClient.IsConnected;
+@@ -115,7 +127,7 @@ internal sealed class HkmpInternals : IDisposable {
+     public void Dispose() {
+         sendHook.Dispose();
+         receiveHook.Dispose();
+-        skinHook.Dispose();
++        skinHook?.Dispose();
+     }
+ 
+     private static void NoHeroUpdate(HeroController self) { }
+@@ -126,5 +138,7 @@ internal sealed class HkmpInternals : IDisposable {
+     private delegate void ReceiveAnimationOrig(object self, ushort id, int clipId, int frame, bool[]? effectInfo);
+ 
+     private delegate void UpdateSkinOrig(object self, GameObject playerObject, byte skinId);
++
++    private delegate void UpdateSkin4Orig(object self, GameObject playerObject, byte skinId, string customSkinId, GameObject skinRoot);
+ }
+ #endif
+diff --git a/Source/Modules/Hkmp/HkmpLink.cs b/Source/Modules/Hkmp/HkmpLink.cs
+index bd94eba..95f7686 100644
+--- a/Source/Modules/Hkmp/HkmpLink.cs
++++ b/Source/Modules/Hkmp/HkmpLink.cs
+@@ -46,9 +46,13 @@ internal sealed class HkmpLink : IHkmpLink {
+     private readonly HashSet<uint> missingFingerprints = [];
+ 
+     private readonly Dictionary<ushort, RemoteHornet> remoteHornets = new();
++    private readonly HashSet<ushort> hiddenRemotePlayers = [];
+ 
+     private Transform? ownName;
+     private Vector3 ownNameLocalPosition;
++    private float nextPeriodicResend;
++    private int pendingBurstResends;
++    private float nextBurstResendAt;
+ 
+     internal HkmpLink(IClientApi api) {
+         this.api = api;
+@@ -66,6 +70,7 @@ internal sealed class HkmpLink : IHkmpLink {
+         clientManager.PlayerDisconnectEvent += RestoreKnight;
+         clientManager.DisconnectEvent += OnDisconnect;
+         UnityEngine.SceneManagement.SceneManager.activeSceneChanged += ForgetMissingLibraries;
++        HollowConnectBridge.Bind(api.GetType().Assembly, SetRemoteHeroHidden);
+     }
+ 
+     public void HornetActiveUpdate(Silksong::HeroController hero) {
+@@ -74,11 +79,35 @@ internal sealed class HkmpLink : IHkmpLink {
+         internals.PublishLocalHero(hero.transform);
+         FollowOwnName(hero.transform);
+         SendStateChanges(hero.transform);
++        TickHornetResends();
++    }
++
++    private void TickHornetResends() {
++        var now = Time.unscaledTime;
++        if (pendingBurstResends > 0 && now >= nextBurstResendAt) {
++            pendingBurstResends--;
++            nextBurstResendAt = now + 0.4f;
++            ResendHornetState();
++            return;
++        }
++
++        if (now >= nextPeriodicResend) {
++            nextPeriodicResend = now + 1.5f;
++            var animator = hornetAnimator;
++            if (animator && animator!.CurrentClip is { } clip)
++                SendClip(clip, animator.CurrentFrame, 0);
++        }
++    }
++
++    private void ScheduleResendBurst() {
++        pendingBurstResends = 3;
++        nextBurstResendAt = Time.unscaledTime + 0.2f;
+     }
+ 
+     public void HornetToggled(bool active) {
+         // A switch resumes the incoming hero's animator without playing a clip, so nothing would be sent until she moves.
+         if (!active) {
++            pendingBurstResends = 0;
+             ReleaseOwnName();
+             if (internals.Connected) internals.SendKnightClip();
+             return;
+@@ -143,6 +172,7 @@ internal sealed class HkmpLink : IHkmpLink {
+     private void OnDisconnect() {
+         ReleaseOwnName();
+         RestoreAllKnights();
++        hiddenRemotePlayers.Clear();
+     }
+ 
+     private void OnAnimatorPlay(Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip?, float, float> orig,
+@@ -160,15 +190,22 @@ internal sealed class HkmpLink : IHkmpLink {
+ 
+     private void OnPlayerEnterScene(IClientPlayer player) {
+         // A player who just appeared in our scene (or whose scene we entered) only knows the Knight's clip.
+-        if (HeroSwitch.HornetActive) ResendHornetState();
++        // Resend immediately and follow up with a short burst in case their remote PlayerObject is recreated
++        // slightly after our first animation packet during Pantheon transitions.
++        if (HeroSwitch.HornetActive) {
++            ResendHornetState();
++            ScheduleResendBurst();
++        }
+     }
+ 
+     // The current clip now, body visibility and effects with the next HornetActiveUpdate.
+     private void ResendHornetState() {
++        if (!hornetAnimator && HornetSpawner.Hornet is { } h) TrackLocalHornet(h);
+         var animator = hornetAnimator;
+         if (animator && animator!.CurrentClip is { } clip) SendClip(clip, animator.CurrentFrame, 0);
+         Array.Clear(sentEffects, 0, sentEffects.Length);
+         sentBodyVisible = null;
++        nextPeriodicResend = Time.unscaledTime + 1.5f;
+     }
+ 
+     private void SendClip(tk2dSpriteAnimationClip clip, int frame, int target) {
+@@ -181,6 +218,7 @@ internal sealed class HkmpLink : IHkmpLink {
+             }
+         }
+ 
++        if (target == 0) nextPeriodicResend = Time.unscaledTime + 1.5f;
+         var payload = new BitWriter(42).Write(address.library, 32).Write((uint)target, 10).ToArray();
+         internals.SendAnimationEntry((ushort)(HornetClipBase + address.index), frame, payload);
+     }
+@@ -192,6 +230,7 @@ internal sealed class HkmpLink : IHkmpLink {
+         }
+ 
+         var remote = RemoteHornetFor(playerId);
++        if (remote == null) return true;
+         if (id >= EffectBase) {
+             var entry = id - EffectBase;
+             if (entry >= HornetEffects.Entries.Length)
+@@ -226,22 +265,43 @@ internal sealed class HkmpLink : IHkmpLink {
+         return true;
+     }
+ 
+-    private RemoteHornet RemoteHornetFor(ushort playerId) {
+-        if (remoteHornets.TryGetValue(playerId, out var remote)) return remote;
+-
++    private RemoteHornet? RemoteHornetFor(ushort playerId) {
+         var player = api.ClientManager.GetPlayer(playerId);
++        if (player == null || !player.PlayerObject) return null;
++
++        if (remoteHornets.TryGetValue(playerId, out var remote)) {
++            if (remote.PlayerObject && ReferenceEquals(remote.PlayerObject, player.PlayerObject)) {
++                // Re-assert Hornet's library in case HKMP's EnterScene/SkinManager reset it.
++                if (remote.Animator && remote.Animator.Library != HornetLibrary())
++                    remote.Animator.Library = HornetLibrary();
++                return remote;
++            }
++            // Scene transition destroyed/recreated PlayerObject without firing PlayerLeaveSceneEvent first.
++            RestoreKnight(playerId);
++        }
++
+         var animator = player.PlayerObject.GetComponent<tk2dSpriteAnimator>();
++        if (!animator) return null;
+         var name = player.PlayerContainer.transform.Find(UsernameObjectName);
+         var effects = new RemoteEffects(player.PlayerObject.transform, HornetSpawner.HeroPrefab.transform);
++        if (hiddenRemotePlayers.Contains(playerId)) effects.SetHidden(true);
+         remote = new RemoteHornet(player.PlayerObject, animator, animator.Library, player.PlayerObject.GetComponent<MeshRenderer>(),
+-            name, name.localPosition, effects);
++            name, name ? name.localPosition : Vector3.zero, effects);
+         remoteHornets[playerId] = remote;
+         animator.Library = HornetLibrary();
+-        name.localPosition = new Vector3(name.localPosition.x, HornetNameHeight, name.localPosition.z);
++        if (name) name.localPosition = new Vector3(name.localPosition.x, HornetNameHeight, name.localPosition.z);
+         return remote;
+     }
+ 
+-    private void ForgetMissingLibraries(Scene from, Scene to) => missingFingerprints.Clear();
++    private void ForgetMissingLibraries(Scene from, Scene to) {
++        missingFingerprints.Clear();
++        // HKMP recycles pooled DontDestroyOnLoad PlayerObjects on scene change without firing PlayerLeaveSceneEvent.
++        // Always restore and clear cached remote Hornets so pooled objects are never handed back with Hornet's library.
++        RestoreAllKnights();
++        if (HeroSwitch.HornetActive && internals.Connected) {
++            ScheduleResendBurst();
++        }
++    }
+ 
+     private void IndexLoadedLibraries() {
+         foreach (var library in Resources.FindObjectsOfTypeAll<tk2dSpriteAnimation>()) {
+@@ -263,8 +323,11 @@ internal sealed class HkmpLink : IHkmpLink {
+     }
+ 
+     private tk2dSpriteAnimation HornetLibrary() {
+-        // Remote Hornets can show up before the local player ever switched to Hornet.
+-        if (!hornetLibrary) TrackLocalHornet(HornetSpawner.Hornet!);
++        // Remote Hornets can show up before the local player ever switched to or spawned Hornet.
++        if (!hornetLibrary) {
++            if (HornetSpawner.Hornet is { } hornet) TrackLocalHornet(hornet);
++            else hornetLibrary = HornetSpawner.HeroPrefab.GetComponent<tk2dSpriteAnimator>().Library;
++        }
+ 
+         return hornetLibrary!;
+     }
+@@ -276,9 +339,18 @@ internal sealed class HkmpLink : IHkmpLink {
+         return false;
+     }
+ 
++    private void SetRemoteHeroHidden(ushort playerId, bool hidden) {
++        if (hidden) hiddenRemotePlayers.Add(playerId);
++        else hiddenRemotePlayers.Remove(playerId);
++
++        if (remoteHornets.TryGetValue(playerId, out var remote))
++            remote.Effects.SetHidden(hidden);
++    }
++
+     private void RestoreKnight(IClientPlayer player) => RestoreKnight(player.Id);
+ 
+     private void RestoreKnight(ushort playerId) {
++        hiddenRemotePlayers.Remove(playerId);
+         if (!remoteHornets.TryGetValue(playerId, out var remote)) return;
+         remoteHornets.Remove(playerId);
+ 
+@@ -300,6 +372,7 @@ internal sealed class HkmpLink : IHkmpLink {
+         clientManager.DisconnectEvent -= OnDisconnect;
+         UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= ForgetMissingLibraries;
+         OnDisconnect();
++        HollowConnectBridge.Unbind();
+         tk2DPlayHook.Dispose();
+         internals.Dispose();
+     }
+diff --git a/Source/Modules/Hkmp/RemoteEffects.cs b/Source/Modules/Hkmp/RemoteEffects.cs
+index db92ac2..305537c 100644
+--- a/Source/Modules/Hkmp/RemoteEffects.cs
++++ b/Source/Modules/Hkmp/RemoteEffects.cs
+@@ -1,5 +1,6 @@
+ #if HK1578
+ extern alias Silksong;
++using System.Collections.Generic;
+ using HornetInHallownest.Util;
+ using UnityEngine;
+ using Object = UnityEngine.Object;
+@@ -12,6 +13,8 @@ internal sealed class RemoteEffects {
+     private readonly GameObject worldRoot;
+     private readonly EffectObject[] clones;
+     private readonly Transform?[] attachedParents;
++    private readonly List<(Renderer renderer, bool originalForceRenderingOff)> initialRenderers = [];
++    private bool hidden;
+ 
+     internal RemoteEffects(Transform playerObject, Transform prefab) {
+         // Inactive while cloning: the copies' gameplay components are stripped before any of them wake up.
+@@ -51,6 +54,16 @@ internal sealed class RemoteEffects {
+         foreach (var clone in clones) clone.Transform.gameObject.SetActive(false);
+ 
+         root.SetActive(true);
++        SnapshotRenderers(root);
++        SnapshotRenderers(worldRoot);
++    }
++
++    private void SnapshotRenderers(GameObject target) {
++        if (!target) return;
++        foreach (var r in target.GetComponentsInChildren<Renderer>(true)) {
++            if (!r) continue;
++            initialRenderers.Add((r, r.forceRenderingOff));
++        }
+     }
+ 
+     internal tk2dSpriteAnimator? Animator(int entry) => clones[entry].Animator;
+@@ -63,9 +76,29 @@ internal sealed class RemoteEffects {
+         }
+ 
+         state.Apply(clone, root.transform.parent);
++        if (hidden) ApplyHidden();
++    }
++
++    internal void SetHidden(bool hide) {
++        hidden = hide;
++        if (hide) {
++            ApplyHidden();
++            return;
++        }
++
++        foreach (var (renderer, originalForceRenderingOff) in initialRenderers) {
++            if (renderer) renderer.forceRenderingOff = originalForceRenderingOff;
++        }
++    }
++
++    private void ApplyHidden() {
++        foreach (var (renderer, _) in initialRenderers) {
++            if (renderer) renderer.forceRenderingOff = true;
++        }
+     }
+ 
+     internal void Destroy() {
++        SetHidden(false);
+         Object.Destroy(root);
+         Object.Destroy(worldRoot);
+     }
+diff --git a/Source/Modules/WorldInteraction/DeathModule.cs b/Source/Modules/WorldInteraction/DeathModule.cs
+index 658a30f..48dc68e 100644
+--- a/Source/Modules/WorldInteraction/DeathModule.cs
++++ b/Source/Modules/WorldInteraction/DeathModule.cs
+@@ -1,11 +1,14 @@
+ extern alias Silksong;
+ using System.Collections;
++using System.Reflection;
+ using GlobalEnums;
+ using HornetInHallownest.Bootstrap;
+ using HornetInHallownest.Core;
++using HornetInHallownest.Modules.Hkmp;
+ using HornetInHallownest.Util;
+ using HutongGames.PlayMaker.Actions;
+ using Modding;
++using MonoMod.RuntimeDetour;
+ using UnityEngine;
+ using UnityEngine.SceneManagement;
+ using Object = UnityEngine.Object;
+@@ -31,8 +34,13 @@ public sealed class DeathModule : ModuleBase {
+     // HK's "Hero Death Anim" fades the white blanker in over DreamFadeTime, DreamFadeWait before a dream return.
+     private const float DreamFadeTime = 1.5f;
+     private const float DreamFadeWait = 1.75f;
++    private const float ReviveInvulnDuration = 2f;
+     private bool handling;
+     private bool wasDead;
++    private bool interceptedDown;
++    private int dieGeneration;
++    private float reviveInvulnUntil;
++    private Coroutine? nativeDeathCoroutine;
+     private static GameObject? cocoonPrefab;
+     private static readonly int terrainMask = LayerMask.GetMask("Terrain");
+ 
+@@ -72,13 +80,69 @@ public sealed class DeathModule : ModuleBase {
+         // HK's spike death prefab broadcasts KNIGHT SPIKE HIT, which raises e.g. the Colosseum respawn platform. Hornet's
+         // spawns Silksong's prefab on Silksong's separate PlayMaker, so HK's FSMs never hear it.
+         Detour(typeof(SHeroController), nameof(SHeroController.DieFromHazard), OnDieFromHazard, typeof(SHazardType), typeof(float));
++        HookDie();
++
++        HollowConnectBridge.LocalHeroRevived += OnLocalHeroRevived;
+     }
+ 
++    private void HookDie() {
++        var dieMethod = typeof(SHeroController).GetMethod(nameof(SHeroController.Die),
++            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
++        if (dieMethod == null) {
++            LogError("Failed to find HeroController.Die");
++            return;
++        }
++
++        var dieParams = dieMethod.GetParameters();
++        if (dieParams.Length == 2 && dieParams[1].ParameterType == typeof(bool)) {
++            Track(new Hook(dieMethod,
++                (DieBoolOrig orig, SHeroController self, bool nonLethal, bool frostDeath) =>
++                    WrapDieCoroutine(orig(self, nonLethal, frostDeath))));
++        } else if (dieParams.Length == 2 && dieParams[1].ParameterType.IsEnum) {
++            Track(new Hook(dieMethod,
++                (DieIntOrig orig, SHeroController self, bool nonLethal, int deathType) =>
++                    WrapDieCoroutine(orig(self, nonLethal, deathType))));
++        } else {
++            LogError($"Unsupported HeroController.Die signature ({dieParams.Length} params)");
++        }
++    }
++
++    private IEnumerator WrapDieCoroutine(IEnumerator inner) {
++        var gen = dieGeneration;
++        while (gen == dieGeneration && inner.MoveNext())
++            yield return inner.Current;
++    }
++
++    private delegate IEnumerator DieBoolOrig(SHeroController self, bool nonLethal, bool frostDeath);
++
++    private delegate IEnumerator DieIntOrig(SHeroController self, bool nonLethal, int deathType);
++
+     public override void HornetActiveUpdate(SHeroController hero) {
++        if (reviveInvulnUntil > 0f) {
++            if (Time.unscaledTime < reviveInvulnUntil) {
++                hero.cState.invulnerable = true;
++            } else {
++                reviveInvulnUntil = 0f;
++                hero.cState.invulnerable = false;
++            }
++        }
++
++        if (interceptedDown) {
++            if (hero.TryGetComponent<Rigidbody2D>(out var rb) && rb.simulated)
++                rb.SetVelocity(Vector2.zero);
++            wasDead = true;
++            return;
++        }
++
+         var dead = hero.cState.dead;
+         if (dead && !wasDead && !handling) {
+             handling = true;
+-            StartCoroutine(DeathRoutine());
++            if (HollowConnectBridge.TryInterceptDeath(hero.transform.position, BeginNativeDeathFallback)) {
++                interceptedDown = true;
++                EnterInterceptedDown(hero);
++            } else {
++                nativeDeathCoroutine = StartCoroutine(DeathRoutine());
++            }
+         }
+ 
+         wasDead = dead;
+@@ -87,6 +151,128 @@ public sealed class DeathModule : ModuleBase {
+     protected override void OnDeinitialize() {
+         USceneManager.sceneLoaded -= SpawnCocoon;
+         ModHooks.SetPlayerStringHook -= OnSetString;
++        HollowConnectBridge.LocalHeroRevived -= OnLocalHeroRevived;
++        ClearReviveInvulnerability();
++        if (interceptedDown) {
++            interceptedDown = false;
++            handling = false;
++            wasDead = false;
++            RestoreHeroPhysicsAndBox(HornetSpawner.Hornet);
++            HollowConnectBridge.SetLocalHeroHidden(false);
++        }
++    }
++
++    private void EnterInterceptedDown(SHeroController hero) {
++        if (nativeDeathCoroutine != null) {
++            if (Runtime) Runtime.StopCoroutine(nativeDeathCoroutine);
++            nativeDeathCoroutine = null;
++        }
++
++        ClearReviveInvulnerability();
++        // Save prevGravityScale via AffectedByGravity(false) before switching bodyType away from Dynamic.
++        hero.AffectedByGravity(false);
++        if (hero.TryGetComponent<Rigidbody2D>(out var rb)) {
++            if (rb.simulated) rb.SetVelocity(Vector2.zero);
++            rb.bodyType = RigidbodyType2D.Kinematic;
++        }
++
++        hero.RelinquishControl();
++        hero.StopAnimationControl();
++        PlayerData.instance.disablePause = true;
++
++        SHeroBox.Inactive = true;
++        if (hero.heroBox) {
++            hero.heroBox.enabled = false;
++            if (hero.heroBox.TryGetComponent<Collider2D>(out var hbCol)) hbCol.enabled = false;
++        }
++
++        hero.gameObject.layer = 2;
++        HollowConnectBridge.SetLocalHeroHidden(true);
++    }
++
++    private void BeginNativeDeathFallback() {
++        if (!interceptedDown) return;
++        interceptedDown = false;
++        dieGeneration++;
++        handling = true;
++        nativeDeathCoroutine = StartCoroutine(DeathRoutine());
++    }
++
++    private void OnLocalHeroRevived(Vector3 revivePos) {
++        if (!interceptedDown) return;
++        interceptedDown = false;
++        dieGeneration++;
++        handling = false;
++        wasDead = false;
++
++        if (nativeDeathCoroutine != null) {
++            if (Runtime) Runtime.StopCoroutine(nativeDeathCoroutine);
++            nativeDeathCoroutine = null;
++        }
++
++        var hero = HornetSpawner.Hornet;
++        if (!hero) {
++            HollowConnectBridge.SetLocalHeroHidden(false);
++            return;
++        }
++
++        hero.transform.position = revivePos + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
++        RestoreHeroPhysicsAndBox(hero);
++
++        SPlayerData.instance.health = 1;
++        PlayerData.instance.health = 1;
++
++        var cs = hero.cState;
++        cs.dead = false;
++        cs.hazardDeath = false;
++        cs.recoiling = false;
++        cs.falling = false;
++
++        if (hero.renderer is { } mr) mr.enabled = true;
++        SPlayerData.instance.disablePause = false;
++        PlayerData.instance.disablePause = false;
++
++        hero.isHeroInPosition = true;
++        hero.SetState(SActorStates.idle);
++        hero.StartAnimationControlToIdle();
++        hero.RegainControl();
++        hero.AcceptInput();
++
++        HollowConnectBridge.SetLocalHeroHidden(false);
++
++        reviveInvulnUntil = Time.unscaledTime + ReviveInvulnDuration;
++        cs.invulnerable = true;
++
++        HeroSwitch.SetActive(ActiveHero.Hornet);
++        GameCamerasBootstrap.SetHornetHudVisible(false);
++        GameCamerasBootstrap.SetHornetHudVisible(true);
++        HudRefresh.ResetHealthHud();
++    }
++
++    private static void RestoreHeroPhysicsAndBox(SHeroController? hero) {
++        if (!hero) return;
++        if (hero.TryGetComponent<Rigidbody2D>(out var rb)) {
++            rb.bodyType = RigidbodyType2D.Dynamic;
++            rb.simulated = true;
++            rb.SetVelocity(Vector2.zero);
++        }
++
++        SHeroBox.Inactive = false;
++        if (hero.heroBox) {
++            hero.heroBox.enabled = true;
++            if (hero.heroBox.TryGetComponent<Collider2D>(out var hbCol)) hbCol.enabled = true;
++            hero.heroBox.HeroBoxNormal();
++        }
++
++        hero.gameObject.layer = 9;
++        hero.AffectedByGravity(true);
++        if (rb && rb.gravityScale <= Mathf.Epsilon) rb.gravityScale = hero.DEFAULT_GRAVITY;
++    }
++
++    private void ClearReviveInvulnerability() {
++        if (reviveInvulnUntil <= 0f) return;
++        reviveInvulnUntil = 0f;
++        if (HornetSpawner.Hornet is { } hero) hero.cState.invulnerable = false;
+     }
+ 
+     // HK's dream zones end in a dream return without a shade, so Hornet loses nothing there either.
+@@ -205,7 +391,15 @@ public sealed class DeathModule : ModuleBase {
+     }
+ 
+     public override void HornetToggled(bool active) {
+-        if (!active) wasDead = false; // don't carry a stale edge across a switch/despawn
++        if (active) return;
++        wasDead = false; // don't carry a stale edge across a switch/despawn
++        ClearReviveInvulnerability();
++        if (interceptedDown) {
++            interceptedDown = false;
++            handling = false;
++            RestoreHeroPhysicsAndBox(HornetSpawner.Hornet);
++            HollowConnectBridge.SetLocalHeroHidden(false);
++        }
+     }
+ 
+     private IEnumerator DeathRoutine() {
+@@ -241,6 +435,7 @@ public sealed class DeathModule : ModuleBase {
+         } finally {
+             handling = false;
+             wasDead = false;
++            nativeDeathCoroutine = null;
+         }
+     }
+ 
+@@ -315,11 +510,18 @@ public sealed class DeathModule : ModuleBase {
+         cs.falling = false;
+ 
+         SHeroBox.Inactive = false; // Die turned the global hero-box gate off
+-        if (hero.heroBox) hero.heroBox.HeroBoxNormal();
++        if (hero.heroBox) {
++            hero.heroBox.enabled = true;
++            if (hero.heroBox.TryGetComponent<Collider2D>(out var hbCol)) hbCol.enabled = true;
++            hero.heroBox.HeroBoxNormal();
++        }
+ 
+         if (hero.renderer is { } mr) mr.enabled = true;
+         hero.gameObject.layer = 9; // Die moved her to layer 2 (no-collision)
+         hero.AffectedByGravity(true);
++        if (hero.TryGetComponent<Rigidbody2D>(out var revivedRb) && revivedRb.gravityScale <= Mathf.Epsilon)
++            revivedRb.gravityScale = hero.DEFAULT_GRAVITY;
++        HollowConnectBridge.SetLocalHeroHidden(false);
+         if (!DreamRestoreModule.TryLeaveDream(hero)) hero.MaxHealth();
+         // Die disabled pausing, which also blocks the quick map; Silksong lifts it on entering the respawn scene.
+         SPlayerData.instance.disablePause = false;
+@@ -361,7 +563,7 @@ public sealed class DeathModule : ModuleBase {
+         float angle
+     ) {
+         if (type == SHazardType.SPIKES && !self.cState.hazardDeath) PlayMakerFSM.BroadcastEvent("KNIGHT SPIKE HIT");
+-        return orig(self, type, angle);
++        return WrapDieCoroutine(orig(self, type, angle));
+     }
+ 
+     private void OnKnightTakeDamage(
+diff --git a/Source/Modules/WorldInteraction/SwimModule.cs b/Source/Modules/WorldInteraction/SwimModule.cs
+index 3a10817..7df145d 100644
+--- a/Source/Modules/WorldInteraction/SwimModule.cs
++++ b/Source/Modules/WorldInteraction/SwimModule.cs
+@@ -1,5 +1,6 @@
+ extern alias Silksong;
+ using System;
++using System.Collections.Generic;
+ using HornetInHallownest.Core;
+ using HornetInHallownest.Util;
+ using UnityEngine;
+@@ -30,9 +31,11 @@ public sealed class SwimModule : ModuleBase {
+     private float graceTimer;
+     private bool floatingInWater;
+     private SWaterController? activeWc;
++    private Collider2D? activeRegion;
+ 
+     private SWaterRegion? carrier; // stand-in region EnterWaterRegion requires + reads its swim params off
+     private WaterSensor? sensor;
++    private readonly HashSet<PlayMakerFSM> suppressedFsms = [];
+ 
+     public override string Id => "swim";
+ 
+@@ -51,29 +54,36 @@ public sealed class SwimModule : ModuleBase {
+         var hero = HornetSpawner.Hornet;
+         if (!hero || hero.transitionState != HeroTransitionState.WAITING_TO_TRANSITION) return;
+         graceTimer = GracePeriod;
+-        if (floatingInWater) return;
++        if (floatingInWater) {
++            if (!ReferenceEquals(region, activeRegion)) {
++                if (water) SuppressRegionFsm(region);
++                activeRegion = region;
++                if (activeWc) activeWc.waterBounds = region.bounds;
++                if (carrier != null) SyncCarrierToSurface(carrier, region, hero.transform.position.y);
++            }
++            return;
++        }
+         if (hero.Body.GetVelocity().y > 0f) return;
+         if (water)
+             SuppressRegionFsm(region); // stop HK's water FSM (Hero->Hornet via global var) from repositioning her
+         Enter(hero, region, offset);
+     }
+ 
+-    private PlayMakerFSM? suppressedFsm;
+-
+     // HK's "Surface Water Region" FSM pins var "Hero" (the global -> Hornet) to its own surface line each splash, which
+     // fights our snap and evicts her over the trigger top (oscillation). Disable it while we own her; restore on exit.
+     private void SuppressRegionFsm(Collider2D region) {
+         foreach (var fsm in region.GetComponents<PlayMakerFSM>()) {
+-            if (fsm.FsmName != "Surface Water Region") continue;
++            if (fsm.FsmName != "Surface Water Region" || !fsm.enabled) continue;
+             fsm.enabled = false;
+-            suppressedFsm = fsm;
+-            return;
++            suppressedFsms.Add(fsm);
+         }
+     }
+ 
+     private void RestoreRegionFsm() {
+-        if (suppressedFsm) suppressedFsm.enabled = true;
+-        suppressedFsm = null;
++        foreach (var fsm in suppressedFsms)
++            if (fsm)
++                fsm.enabled = true;
++        suppressedFsms.Clear();
+     }
+ 
+     // "Surface Water Region" volume that isn't HK acid (acid sits under "Acid Control v2" and is armour-gated elsewhere).
+@@ -89,12 +99,18 @@ public sealed class SwimModule : ModuleBase {
+             if (!hero.TryGetComponent<SWaterController>(out var wc)) return;
+             if (!wc.IsInWater) {
+                 SnapToSurface(hero, region, offset);
+-                wc.EnterWaterRegion(EnsureCarrier());
++                var c = EnsureCarrier();
++                // Silksong 1.1's HeroWaterController.FixedUpdate pins body.position.y to insideRegion.HeroSurfaceY
++                // (= transform.position.y + 0.4f). Place the carrier so HeroSurfaceY equals Hornet's snapped Y,
++                // otherwise she teleports to y = 0.4 and falls out of the world.
++                SyncCarrierToSurface(c, region, hero.transform.position.y);
++                wc.EnterWaterRegion(c);
+                 // so that TumbleOut's exit-recoil picks the correct side
+                 wc.waterBounds = region.bounds;
+             }
+ 
+             activeWc = wc;
++            activeRegion = region;
+             floatingInWater = true;
+         } catch (Exception e) {
+             LogError($"enter: {e}");
+@@ -118,6 +134,7 @@ public sealed class SwimModule : ModuleBase {
+             // controller self-exited (damage/scene)
+             floatingInWater = false;
+             activeWc = null;
++            activeRegion = null;
+             RestoreRegionFsm();
+             return;
+         }
+@@ -139,6 +156,7 @@ public sealed class SwimModule : ModuleBase {
+ 
+     private void Exit() {
+         floatingInWater = false;
++        activeRegion = null;
+         RestoreRegionFsm();
+         if (activeWc && activeWc.IsInWater) activeWc.ExitWaterRegion();
+         activeWc = null;
+@@ -162,10 +180,21 @@ public sealed class SwimModule : ModuleBase {
+         return region;
+     }
+ 
++    private static void SyncCarrierToSurface(SWaterRegion c, Collider2D region, float heroY) {
++        // Silksong SurfaceWaterRegion.HeroSurfaceY returns transform.position.y + 0.4f.
++        var bounds = region.bounds;
++        c.transform.position = new Vector3(bounds.center.x, heroY - 0.4f, 0f);
++        if (c.TryGetComponent<BoxCollider2D>(out var box)) {
++            box.offset = Vector2.zero;
++            box.size = bounds.size;
++        }
++    }
++
+     protected override void OnDeinitialize() {
+         RestoreRegionFsm();
+         floatingInWater = false;
+         activeWc = null;
++        activeRegion = null;
+         graceTimer = 0f;
+         if (sensor) Object.Destroy(sensor);
+         sensor = null;
+diff --git a/Source/Save/HornetGlobalSettings.cs b/Source/Save/HornetGlobalSettings.cs
+index 4e4acdd..4f1a60a 100644
+--- a/Source/Save/HornetGlobalSettings.cs
++++ b/Source/Save/HornetGlobalSettings.cs
+@@ -13,6 +13,10 @@ public sealed class HornetGlobalSettings {
+     // New games start on Hornet instead of the Knight.
+     public bool StartAsHornet = true;
+ 
++    // Keep Hornet completely maxed out independent of HK save progression (10 masks, 18 silk, 3 silk hearts,
++    // level 4 needle/pouch/kit, all abilities, crests, crest sockets, Eva upgrades, and tools).
++    public bool MaxedHornet = true;
++
+     // All crests are usable from the start. Can be disabled later.
+     public bool UnlockAllCrests;
+     // All tools are usable from the start. Can be disabled later.
+diff --git a/Source/Save/HornetSaveBridge.cs b/Source/Save/HornetSaveBridge.cs
+index 77fd702..84c1384 100644
+--- a/Source/Save/HornetSaveBridge.cs
++++ b/Source/Save/HornetSaveBridge.cs
+@@ -60,7 +60,8 @@ public sealed class HornetSaveBridge : ModuleBase {
+         return new HornetSaveData {
+             Version = 1,
+             PlayerData = JsonConvert.SerializeObject(spd, SaveSettings),
+-            HornetActive = HeroSwitch.HornetActive
++            HornetActive = HeroSwitch.HornetActive,
++            IsMaxedSnapshot = PlayerDataSyncModule.IsMaxedHornet
+         };
+     }
+ 
+@@ -91,7 +92,9 @@ public sealed class HornetSaveBridge : ModuleBase {
+                 // HK PD owns the synced progression; the snapshot's copy can be stale. Masks picked up as Hornet before
+                 // upgrades reached HK PD exist only in the snapshot, so carry them over before re-syncing.
+                 var hk = PlayerData.instance;
+-                if (spd.maxHealthBase > hk.maxHealthBase) hk.AddToMaxHealth(spd.maxHealthBase - hk.maxHealthBase);
++                if (!PlayerDataSyncModule.IsMaxedHornet && !data.IsMaxedSnapshot &&
++                    spd.maxHealthBase <= 9 && spd.maxHealthBase > hk.maxHealthBase)
++                    hk.AddToMaxHealth(spd.maxHealthBase - hk.maxHealthBase);
+                 Resync();
+             } catch (Exception e) {
+                 Log.Error($"[HornetSave] PopulateObject failed: {e.Message}");
+@@ -102,6 +105,12 @@ public sealed class HornetSaveBridge : ModuleBase {
+     }
+ 
+     private static void Resync() {
++        // Guard against snapshots saved before SilksongBootstrap.SeedPlayerData ran (which leaves bindCutscenePlayed
++        // false and hides all health masks past the first one on Silksong's HUD).
++        if (Silksong::PlayerData.instance is { } spd) {
++            spd.bindCutscenePlayed = true;
++            if (PlayerDataSyncModule.IsMaxedHornet) spd.health = 10;
++        }
+         PlayerDataSyncModule.SyncHkToSs();
+         CurrencyModule.Resync();
+         ProgressionModule.Apply();
+diff --git a/Source/Save/HornetSaveData.cs b/Source/Save/HornetSaveData.cs
+index 8413415..20bbfe3 100644
+--- a/Source/Save/HornetSaveData.cs
++++ b/Source/Save/HornetSaveData.cs
+@@ -5,6 +5,9 @@ public class HornetSaveData {
+     // Which hero the player controlled when the save was written: true = Hornet, false = Knight.
+     public bool HornetActive;
+ 
++    // True when this snapshot was written while MaxedHornet mode was active (10 synthetic masks; never write back to HK PD).
++    public bool IsMaxedSnapshot;
++
+     // Hornet's full Silksong PlayerData. Kept as string for control over serialization settings.
+     // TODO: save as proper JSON?
+     public string? PlayerData;
+diff --git a/UnityCompat/UnityFsBundles.cs b/UnityCompat/UnityFsBundles.cs
+index 9679097..6142127 100644
+--- a/UnityCompat/UnityFsBundles.cs
++++ b/UnityCompat/UnityFsBundles.cs
+@@ -67,9 +67,13 @@ internal static class UnityFsBundles {
+ 
+     // The game a bundle of its StreamingAssets belongs to.
+     private static string GameDir(string bundlePath) {
+-        for (var dir = new DirectoryInfo(Path.GetDirectoryName(bundlePath)); dir != null; dir = dir.Parent)
++        for (var dir = new DirectoryInfo(Path.GetDirectoryName(bundlePath)); dir != null; dir = dir.Parent) {
+             if (dir.Name.EndsWith("_Data", StringComparison.Ordinal))
+                 return dir.Parent.FullName;
++            if (dir.Name.Equals("Data", StringComparison.Ordinal) &&
++                dir.Parent != null && dir.Parent.Name.Equals("Resources", StringComparison.Ordinal))
++                return dir.FullName;
++        }
+         throw new InvalidOperationException($"{bundlePath} isn't inside a game's data folder");
+     }
+ 
