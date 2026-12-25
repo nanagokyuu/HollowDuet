@@ -24,11 +24,8 @@ foreach ($name in @("HKMP", "HornetInHallownest", "SilksongBossHealthBar")) {
     Copy-Item -LiteralPath $src -Destination $ModsDir -Recurse -Force
 }
 
-$managedCompat = Join-Path $ManagedDir "HornetInHallownest.UnityCompat.dll"
-$modCompat = Join-Path $ModsDir "HornetInHallownest\managed\HornetInHallownest.UnityCompat.dll"
-if ((Test-Path -LiteralPath $managedCompat) -and (Test-Path -LiteralPath $modCompat)) {
-    Copy-Item -LiteralPath $modCompat -Destination $managedCompat -Force
-}
+# Never copy raw Mods\HornetInHallownest\managed\HornetInHallownest.UnityCompat.dll into Managed\!
+# SilksongSetup.ShimHash() detects shim updates automatically and runs UnityDowngrader (retargeting System.Memory -> mscorlib).
 
 foreach ($nonWin in @("libunityscenerepacker.dylib", "libunityscenerepacker.so")) {
     $p = Join-Path $ModsDir "HornetInHallownest\$nonWin"

@@ -24,6 +24,9 @@ internal sealed class HkmpLink : IHkmpLink {
     // id = EffectBase + effect entry, payload = EffectState.
     private const int EffectBase = 0xF000;
 
+    // id = ProjectileBase + slot (0..MaxSlots-1), payload = ProjectileState.
+    private const int ProjectileBase = LocalProjectileTracker.ProjectileBase;
+
     // HKMP's "Username" object sits 1.25 above the Knight's pivot; Hornet is taller.
     private const string UsernameObjectName = "Username";
     private const float HornetNameHeight = 2.5f;
@@ -31,6 +34,8 @@ internal sealed class HkmpLink : IHkmpLink {
     private readonly IClientApi api;
     private readonly HkmpInternals internals;
     private readonly Hook tk2DPlayHook;
+    private readonly ToolProjectileCatalog projectileCatalog = new();
+    private readonly LocalProjectileTracker localProjectiles;
 
     private Silksong::HeroController? trackedHornet;
     private tk2dSpriteAnimator? hornetAnimator;
@@ -63,6 +68,8 @@ internal sealed class HkmpLink : IHkmpLink {
             typeof(tk2dSpriteAnimator).GetMethod(nameof(tk2dSpriteAnimator.Play),
                 [typeof(tk2dSpriteAnimationClip), typeof(float), typeof(float)])!,
             OnAnimatorPlay);
+        localProjectiles = new LocalProjectileTracker(projectileCatalog,
+            () => HeroSwitch.HornetActive && !HeroSwitch.BothActive && internals.Connected);
 
         var clientManager = api.ClientManager;
         clientManager.PlayerEnterSceneEvent += OnPlayerEnterScene;
@@ -79,6 +86,7 @@ internal sealed class HkmpLink : IHkmpLink {
         internals.PublishLocalHero(((UnityEngine.Component)hero).transform);
         FollowOwnName(((UnityEngine.Component)hero).transform);
         SendStateChanges(((UnityEngine.Component)hero).transform);
+        localProjectiles.SendUpdates(internals.SendAnimationEntry);
         TickHornetResends();
     }
 
@@ -108,6 +116,7 @@ internal sealed class HkmpLink : IHkmpLink {
         // A switch resumes the incoming hero's animator without playing a clip, so nothing would be sent until she moves.
         if (!active) {
             pendingBurstResends = 0;
+            localProjectiles.ClearAll(internals.Connected ? internals.SendAnimationEntry : null);
             ReleaseOwnName();
             if (internals.Connected) internals.SendKnightClip();
             return;
@@ -170,6 +179,7 @@ internal sealed class HkmpLink : IHkmpLink {
     }
 
     private void OnDisconnect() {
+        localProjectiles.ClearAll(null);
         ReleaseOwnName();
         RestoreAllKnights();
         hiddenRemotePlayers.Clear();
@@ -205,6 +215,7 @@ internal sealed class HkmpLink : IHkmpLink {
         if (animator && animator!.CurrentClip is { } clip) SendClip(clip, animator.CurrentFrame, 0);
         Array.Clear(sentEffects, 0, sentEffects.Length);
         sentBodyVisible = null;
+        localProjectiles.ForceResendActive();
         nextPeriodicResend = Time.unscaledTime + 1.5f;
     }
 
@@ -231,6 +242,10 @@ internal sealed class HkmpLink : IHkmpLink {
 
         var remote = RemoteHornetFor(playerId);
         if (remote == null) return true;
+        if (id >= ProjectileBase) {
+            remote.Projectiles.Apply(id - ProjectileBase, frame, payload);
+            return true;
+        }
         if (id >= EffectBase) {
             var entry = id - EffectBase;
             if (entry >= HornetEffects.Entries.Length)
@@ -284,9 +299,13 @@ internal sealed class HkmpLink : IHkmpLink {
         if (!animator) return null;
         var name = player.PlayerContainer.transform.Find(UsernameObjectName);
         var effects = new RemoteEffects(player.PlayerObject.transform, HornetSpawner.HeroPrefab.transform);
-        if (hiddenRemotePlayers.Contains(playerId)) effects.SetHidden(true);
+        var projectiles = new RemoteProjectiles(projectileCatalog);
+        if (hiddenRemotePlayers.Contains(playerId)) {
+            effects.SetHidden(true);
+            projectiles.SetHidden(true);
+        }
         remote = new RemoteHornet(player.PlayerObject, animator, animator.Library, player.PlayerObject.GetComponent<MeshRenderer>(),
-            name, name ? name.localPosition : Vector3.zero, effects);
+            name, name ? name.localPosition : Vector3.zero, effects, projectiles);
         remoteHornets[playerId] = remote;
         animator.Library = HornetLibrary();
         if (name) name.localPosition = new Vector3(name.localPosition.x, HornetNameHeight, name.localPosition.z);
@@ -295,6 +314,7 @@ internal sealed class HkmpLink : IHkmpLink {
 
     private void ForgetMissingLibraries(Scene from, Scene to) {
         missingFingerprints.Clear();
+        localProjectiles.ClearAll(null);
         // HKMP recycles pooled DontDestroyOnLoad PlayerObjects on scene change without firing PlayerLeaveSceneEvent.
         // Always restore and clear cached remote Hornets so pooled objects are never handed back with Hornet's library.
         RestoreAllKnights();
@@ -343,8 +363,10 @@ internal sealed class HkmpLink : IHkmpLink {
         if (hidden) hiddenRemotePlayers.Add(playerId);
         else hiddenRemotePlayers.Remove(playerId);
 
-        if (remoteHornets.TryGetValue(playerId, out var remote))
+        if (remoteHornets.TryGetValue(playerId, out var remote)) {
             remote.Effects.SetHidden(hidden);
+            remote.Projectiles.SetHidden(hidden);
+        }
     }
 
     private void RestoreKnight(IClientPlayer player) => RestoreKnight(player.Id);
@@ -358,6 +380,7 @@ internal sealed class HkmpLink : IHkmpLink {
         if (remote.Body) remote.Body.enabled = true;
         if (remote.Name) remote.Name.localPosition = remote.NameLocalPosition;
         remote.Effects.Destroy();
+        remote.Projectiles.Destroy();
     }
 
     private void RestoreAllKnights() {
@@ -373,6 +396,7 @@ internal sealed class HkmpLink : IHkmpLink {
         UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= ForgetMissingLibraries;
         OnDisconnect();
         HollowConnectBridge.Unbind();
+        localProjectiles.Dispose();
         tk2DPlayHook.Dispose();
         internals.Dispose();
     }
@@ -384,7 +408,8 @@ internal sealed class HkmpLink : IHkmpLink {
         MeshRenderer Body,
         Transform Name,
         Vector3 NameLocalPosition,
-        RemoteEffects Effects);
+        RemoteEffects Effects,
+        RemoteProjectiles Projectiles);
 
     private sealed class ReferenceComparer<T> : IEqualityComparer<T> where T : class {
         internal static readonly ReferenceComparer<T> Instance = new();

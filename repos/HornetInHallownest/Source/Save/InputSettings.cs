@@ -21,7 +21,7 @@ public sealed class InputSettings {
     public string? OpenInventory;
     public string? Taunt = "V";
     public string? TauntController = "RightStickButton";
-    public string? OpenTools = "L";
+    public string? OpenTools;
     public string? OpenToolsController;
     public string? SwitchHero = "F5"; // toggle Knight <-> Hornet
 }

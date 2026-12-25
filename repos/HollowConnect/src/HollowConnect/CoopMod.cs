@@ -18,7 +18,7 @@ public sealed class Settings {
     public bool ColoredPlayerNames = true;
     public bool BossHealthScaling = false;
     public bool BossDamageRanking = false;
-    public bool TeammateStatus = false;
+    public bool TeammateStatus = true;
     public int BossTargetingMode = 1;
     public float BossExtraHealthPerPlayer = .6f;
     public bool Rescue = true;
@@ -77,7 +77,7 @@ public sealed partial class CoopMod : Mod, IGlobalSettings<Settings>, ILocalSett
         new IMenuMod.MenuEntry("队友名字配色（本机）", new[]{"关闭", "开启"}, "默认开启。队友头顶名字与地图/方位颜色一致，自己保持白色；关闭后名字为白色。仅影响本机，立即生效。", i=>{ Settings.ColoredPlayerNames=i==1; Hkmp.CoopContext.RefreshPlayerVisuals(); }, ()=>Settings.ColoredPlayerNames?1:0),
         new IMenuMod.MenuEntry("动态 Boss 血量（房主）", new[]{"关闭", "开启"}, "默认关闭，房主开房前设置。使用下方增血参数 p，N 人等效血量为 1+p+p²+…+p^(N-1)，最高十倍；60% 时两人160%、三人196%。队友设置不影响房间。", i=>Settings.BossHealthScaling=i==1, ()=>Settings.BossHealthScaling?1:0),
         new IMenuMod.MenuEntry(BossHealthParameterRow.OptionName, new[]{BossHealthParameterRow.Format(Settings.BossExtraHealthPerPlayer)}, "输入百分比，默认60，范围0–400。60 表示 p=0.6；80 时两人180%、三人244%。回车确认，开房前设置。", _=>{}, ()=>0),
-        new IMenuMod.MenuEntry(TeammateStatusOptionName, new[]{"关闭", "开启"}, "默认关闭。显示名字、到房间服务器的延迟和当前面具。共享血量开启时此项停用。", i => {
+        new IMenuMod.MenuEntry(TeammateStatusOptionName, new[]{"关闭", "开启"}, "默认开启。显示名字、到房间服务器的延迟和当前面具。共享血量开启时此项停用。", i => {
             if (!TeammateStatusLocked) Settings.TeammateStatus = i == 1;
         }, () => !TeammateStatusLocked && Settings.TeammateStatus ? 1 : 0),
         new IMenuMod.MenuEntry("Boss 伤害占比榜（房主）", new[]{"关闭", "开启"}, "默认关闭。实时显示本场 Boss 伤害占比；神居一至五门整门累计，最后结算。由房主开房前决定，F1 隐藏或显示本机榜单，隐藏时继续统计。", i=>Settings.BossDamageRanking=i==1, ()=>Settings.BossDamageRanking?1:0),

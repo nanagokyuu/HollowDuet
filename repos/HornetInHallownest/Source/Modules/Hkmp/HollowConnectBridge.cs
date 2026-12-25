@@ -40,7 +40,6 @@ internal static class HollowConnectBridge {
 
         BindField<Func<GameObject?>>(coopContext, "ActiveLocalHero", GetActiveLocalHero);
         BindField<Func<bool>>(coopContext, "IsHornetActive", GetIsHornetActive);
-        BindField<Func<int>>(coopContext, "HornetHealth", () => Silksong::PlayerData.instance.health);
         BindField<Func<bool>>(coopContext, "IsHornetDead", GetIsHornetDead);
         BindField<Func<bool>>(coopContext, "IsHornetControlReady", GetIsHornetControlReady);
         BindField<Func<bool>>(coopContext, "IsHornetOnGround", GetIsHornetOnGround);
@@ -52,6 +51,8 @@ internal static class HollowConnectBridge {
         BindField<Action<ushort, bool>>(coopContext, "SetRemoteHeroHidden", HandleSetRemoteHeroHidden);
         BindField<Action<Vector3>>(coopContext, "OnLocalHeroWarped", HandleLocalHeroWarped);
         BindField<Func<Vector3?>>(coopContext, "ActiveLocalHeroGroundPosition", GetActiveLocalHeroGroundPosition);
+        BindField<Func<int>>(coopContext, "ActiveLocalHeroHealth", GetActiveLocalHeroHealth);
+        BindField<Func<int>>(coopContext, "ActiveLocalHeroHealthBlue", GetActiveLocalHeroHealthBlue);
     }
 
     internal static void Unbind() {
@@ -166,6 +167,12 @@ internal static class HollowConnectBridge {
         var root = HornetSpawner.HornetRoot;
         return root ? root.transform.position - new Vector3(0f, HeroTargetModule.FeetDelta(), 0f) : null;
     }
+
+    private static int GetActiveLocalHeroHealth() =>
+        HeroSwitch.HornetActive && Silksong::PlayerData.instance is { } spd ? Math.Max(0, spd.health) : -1;
+
+    private static int GetActiveLocalHeroHealthBlue() =>
+        HeroSwitch.HornetActive && Silksong::PlayerData.instance is { } spd ? Math.Max(0, spd.healthBlue) : -1;
 
     private static void HandleSetLocalHeroControlLocked(bool locked) {
         if (!HeroSwitch.HornetActive || HornetSpawner.Hornet is not { } hero) return;

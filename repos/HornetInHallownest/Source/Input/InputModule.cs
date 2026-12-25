@@ -56,6 +56,8 @@ public sealed class InputModule : ModuleBase {
     // Global-persisted binds
     internal static InputSettings Settings = new();
 
+    private static InputModule? instance;
+
     private HornetInputActions? overrideSet;
     private PlayerAction?[] overrideActions = [];
     private HornetInputActions? menuButtons;
@@ -74,6 +76,7 @@ public sealed class InputModule : ModuleBase {
     private static HeroActions? HkActions => InputHandler.Instance != null ? InputHandler.Instance.inputActions : null;
 
     public override void Initialize() {
+        instance = this;
         BuildOverrides();
 
         // HK has no menu Extra/Super actions. Silksong's menus read them on the controller only (keyboard uses dash and
@@ -147,6 +150,8 @@ public sealed class InputModule : ModuleBase {
         BuildOverrides();
     }
 
+    internal static void ReloadOverrides() => instance?.BuildOverrides();
+
     private void BuildOverrides() {
         overrideSet?.Destroy();
         overrideSet = new HornetInputActions(overridable.Length);
@@ -159,19 +164,45 @@ public sealed class InputModule : ModuleBase {
                 var snapshot = KeybindUtil.GetKeyOrMouseBinding(def.Hk(hk));
                 if (!InputHandler.KeyOrMouseBinding.IsNone(snapshot)) bind = snapshot.ToString();
             }
-            if (bind == null) continue; // mirrored action or no bind
-            if (KeybindUtil.ParseBinding(bind) is not { } parsed) {
-                LogError($"unparseable keybind '{bind}'");
-                continue;
-            }
+            var controllerBind = def.ControllerSetting?.Invoke(Settings);
+            if (bind == null && controllerBind == null) continue; // mirrored action or no bind
 
             var action = overrideSet.Slots[i];
-            action.AddKeyOrMouseBinding(parsed);
+            if (bind != null) {
+                if (KeybindUtil.ParseBinding(bind) is not { } parsed) {
+                    LogError($"unparseable keybind '{bind}'");
+                } else if (def.Hk == null && ConflictsWithHkGameplay(hk, parsed, out var conflictName)) {
+                    LogInfo($"skipping keybind '{bind}' (conflicts with HK binding '{conflictName}')");
+                } else {
+                    action.AddKeyOrMouseBinding(parsed);
+                }
+            }
 
             if (hk != null) InheritDeviceBindings(def.Hk?.Invoke(hk), action);
-            AddControllerBinding(action, def.ControllerSetting?.Invoke(Settings));
+            AddControllerBinding(action, controllerBind);
             overrideActions[i] = action;
         }
+    }
+
+    private static bool ConflictsWithHkGameplay(HeroActions? hk, InputHandler.KeyOrMouseBinding parsed, out string? conflictName) {
+        conflictName = null;
+        if (hk == null || InputHandler.KeyOrMouseBinding.IsNone(parsed)) return false;
+        (string name, PlayerAction action)[] gameplay = [
+            ("MoveLeft", hk.left), ("MoveRight", hk.right), ("MoveUp", hk.up), ("MoveDown", hk.down),
+            ("Jump", hk.jump), ("Attack", hk.attack), ("Dash", hk.dash), ("SuperDash", hk.superDash),
+            ("Cast", hk.cast), ("QuickCast", hk.quickCast), ("DreamNail", hk.dreamNail),
+            ("OpenInventory", hk.openInventory), ("QuickMap", hk.quickMap)
+        ];
+        foreach (var (name, action) in gameplay) {
+            if (action == null) continue;
+            var existing = KeybindUtil.GetKeyOrMouseBinding(action);
+            if (!InputHandler.KeyOrMouseBinding.IsNone(existing) &&
+                existing.Key == parsed.Key && existing.Mouse == parsed.Mouse) {
+                conflictName = name;
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void InheritDeviceBindings(PlayerAction? hkAction, PlayerAction action) {
@@ -189,6 +220,7 @@ public sealed class InputModule : ModuleBase {
     }
 
     protected override void OnDeinitialize() {
+        if (ReferenceEquals(instance, this)) instance = null;
         SetHkInventoryEnabled(HkActions, true);
         overrideSet?.Destroy();
         overrideSet = null;

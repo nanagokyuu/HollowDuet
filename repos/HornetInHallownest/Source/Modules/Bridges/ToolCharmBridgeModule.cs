@@ -3,6 +3,7 @@ extern alias SilksongLoc;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using HornetInHallownest.Core;
 using HornetInHallownest.Util;
 using Modding;
@@ -85,9 +86,34 @@ public sealed class ToolCharmBridgeModule : ModuleBase {
             grimmchild.type = Silksong::ToolItemType.Blue;
             // A deserialized tool always has one, and ToolItem reads it unguarded; CreateInstance leaves it null.
             grimmchild.alternateUnlockedTest = new Silksong::PlayerDataTest();
+            InitializeMarginOverride(grimmchild);
         }
 
         list.Add(grimmchild);
+    }
+
+    // Silksong 1.1.33502 added ToolItem.inventoryDescriptionMarginOverride (reference type) whose nested
+    // baseMarginOverride (OverrideMargin) and languageOverrides (List<LanguageMarginOverride>) are populated by
+    // Unity deserialization on real assets, but remain null on ScriptableObject.CreateInstance<GrimmchildTool>(),
+    // crashing InventoryItemToolManager.PaneStart / SetDisplay with NullReferenceException.
+    private static void InitializeMarginOverride(SToolItem tool) {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var marginField = typeof(SToolItem).GetField("inventoryDescriptionMarginOverride", flags);
+        if (marginField == null) return;
+        var marginObj = marginField.GetValue(tool);
+        if (marginObj == null) {
+            marginObj = Activator.CreateInstance(marginField.FieldType, nonPublic: true);
+            marginField.SetValue(tool, marginObj);
+        }
+        if (marginObj == null) return;
+
+        var baseField = marginField.FieldType.GetField("baseMarginOverride", flags);
+        if (baseField != null && !baseField.FieldType.IsValueType && baseField.GetValue(marginObj) == null)
+            baseField.SetValue(marginObj, Activator.CreateInstance(baseField.FieldType, nonPublic: true));
+
+        var langField = marginField.FieldType.GetField("languageOverrides", flags);
+        if (langField != null && langField.GetValue(marginObj) == null)
+            langField.SetValue(marginObj, Activator.CreateInstance(langField.FieldType));
     }
 
     private static Silksong::ToolItemList? ToolList(Silksong::ToolItemManager? manager) =>

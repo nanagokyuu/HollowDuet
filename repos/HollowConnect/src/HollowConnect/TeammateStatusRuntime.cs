@@ -38,9 +38,9 @@ public sealed partial class CoopRuntime {
     // Report only the controlled character; the parked Knight keeps its own masks.
     private ushort LocalStatusMasks(PlayerData pd) {
         if (Down) return TeammateStatusData.Pack(0, 0);
-        if (CoopContext.IsHornetActive?.Invoke() == true && CoopContext.HornetHealth != null)
-            return TeammateStatusData.Pack(CoopContext.HornetHealth(), 0);
-        return TeammateStatusData.Pack(pd.health, pd.healthBlue);
+        var white = CoopContext.ActiveLocalHeroHealth?.Invoke() ?? -1;
+        var blue = CoopContext.ActiveLocalHeroHealthBlue?.Invoke() ?? -1;
+        return TeammateStatusData.Pack(white >= 0 ? white : pd.health, blue >= 0 ? blue : pd.healthBlue);
     }
 
     private void TickTeammateStatus() {
