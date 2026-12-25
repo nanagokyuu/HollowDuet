@@ -79,9 +79,31 @@ public class HornetInHallownest() : Mod("HornetInHallownest"),
     }
 
     public List<IMenuMod.MenuEntry> GetMenuData(IMenuMod.MenuEntry? toggleButtonEntry) {
+        var toolChoices = new List<string> { "Off", "F6", "T", "O", "L" };
+        var currentOpenTools = globalSettings.Controls.OpenTools;
+        if (!string.IsNullOrEmpty(currentOpenTools) &&
+            !toolChoices.Exists(v => string.Equals(v, currentOpenTools, StringComparison.OrdinalIgnoreCase))) {
+            toolChoices.Add(currentOpenTools);
+        }
+
         return [
             GetBoolMenu("Maxed Hornet", "Max health (10), silk (18), needle/pouch/kit (4), all skills, crests, slots and tools.",
                 s => s.MaxedHornet, (s, v) => s.MaxedHornet = v, ApplyMaxedHornetSetting),
+            new IMenuMod.MenuEntry {
+                Name = "Tools shortcut",
+                Description = "Direct shortcut key to Hornet's Tools/Crest menu (Off avoids conflicting with L-Dash; normal Inventory key still works).",
+                Values = toolChoices.ToArray(),
+                Saver = opt => {
+                    globalSettings.Controls.OpenTools = opt <= 0 || opt >= toolChoices.Count ? null : toolChoices[opt];
+                    InputModule.ReloadOverrides();
+                },
+                Loader = () => {
+                    var key = globalSettings.Controls.OpenTools;
+                    if (string.IsNullOrEmpty(key)) return 0;
+                    var idx = toolChoices.FindIndex(v => string.Equals(v, key, StringComparison.OrdinalIgnoreCase));
+                    return idx >= 0 ? idx : 0;
+                },
+            },
             GetBoolMenu("Unlock all crests", "All crests are usable from the start. Can be disabled later.",
                 s => s.UnlockAllCrests, (s, v) => s.UnlockAllCrests = v, () => ProgressionModule.Apply()),
             GetBoolMenu("Unlock all tools", "All tools are usable fom the start. Can be disabled later.",
