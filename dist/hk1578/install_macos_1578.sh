@@ -27,9 +27,8 @@ fi
 if [ -d "$SCRIPT_DIR/Mods/SilksongBossHealthBar" ]; then
     cp -R "$SCRIPT_DIR/Mods/SilksongBossHealthBar" "$MODS_DIR/"
 fi
-if [ -f "$MANAGED_DIR/HornetInHallownest.UnityCompat.dll" ] && [ -f "$MODS_DIR/HornetInHallownest/managed/HornetInHallownest.UnityCompat.dll" ]; then
-    cp -f "$MODS_DIR/HornetInHallownest/managed/HornetInHallownest.UnityCompat.dll" "$MANAGED_DIR/HornetInHallownest.UnityCompat.dll"
-fi
+# Never copy raw Mods/HornetInHallownest/managed/HornetInHallownest.UnityCompat.dll into Managed/!
+# SilksongSetup.ShimHash() detects shim updates automatically and runs UnityDowngrader (retargeting System.Memory -> mscorlib).
 rm -f "$MODS_DIR/HornetInHallownest/unityscenerepacker.dll" "$MODS_DIR/HornetInHallownest/libunityscenerepacker.so"
 xattr -dr com.apple.quarantine "$MODS_DIR/HKMP" "$MODS_DIR/HornetInHallownest" "$MODS_DIR/MacControllerFix" "$MODS_DIR/SilksongBossHealthBar" 2>/dev/null || true
 
