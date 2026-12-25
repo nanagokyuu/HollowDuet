@@ -368,7 +368,7 @@ internal class GamePatcher {
     private void VinePlatformCutOnTriggerEnter2D(On.VinePlatformCut.orig_OnTriggerEnter2D orig,
         VinePlatformCut self, Collider2D collision) {
         if (_netClient.IsConnected && collision != null && collision.CompareTag("Nail Attack") &&
-            (HeroController.instance == null || !collision.transform.IsChildOf(HeroController.instance.transform))) return;
+            (HeroController.instance == null || !collision.transform.IsChildOf(((UnityEngine.Component)HeroController.instance).transform))) return;
         orig(self, collision);
     }
 

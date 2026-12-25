@@ -65,7 +65,7 @@ public sealed partial class CoopRuntime {
                 hero.cState.dead || IsHornetDeadNow() || hero.cState.transitioning || hero.cState.hazardDeath || hero.cState.hazardRespawning) return;
             nextRescueSample = Time.unscaledTime + .15f;
             var groundPos = hornetActive ? CoopContext.ActiveLocalHeroGroundPosition?.Invoke() : null;
-            var position = (Vector2)(groundPos ?? hero.transform.position);
+            var position = (Vector2)(groundPos ?? ((UnityEngine.Component)hero).transform.position);
             // A teleport is not a walkable trail. Never use it as proof of a
             // route through a wall or through a previous arena entrance.
             if (rescueTrail.Count > 0 && Vector2.Distance(rescueTrail[rescueTrail.Count - 1].Position, position) > 12) rescueTrail.Clear();
@@ -120,20 +120,20 @@ public sealed partial class CoopRuntime {
 
     private Vector3? FindStoryRescuePosition(HeroController hero) {
         Physics2D.SyncTransforms();
-        var origin = Down ? (Vector2)DeathPosition : (Vector2)hero.transform.position;
+        var origin = Down ? (Vector2)DeathPosition : (Vector2)((UnityEngine.Component)hero).transform.position;
         // An accepted real nail hit already proves access to this anchor.
         // Revalidate its recovery space before searching afresh: the rescuer
         // can be mid-swing beside a hazard in the next presence sample, which
         // must not discard a still-safe, confirmed aerial revival point.
         if (Down && rescueAirAnchor && StoryAirSpace(hero, origin))
-            return new Vector3(origin.x, origin.y, hero.transform.position.z);
+            return new Vector3(origin.x, origin.y, ((UnityEngine.Component)hero).transform.position.z);
         bool Accept(Vector2 candidate, float drop, out Vector3 result, Collider2D carriedBy = null) {
             result = default;
             if (!TryStoryLanding(hero, candidate, drop, true, out var supported, out var support) ||
                 !StoryRescueRoute(hero, origin, supported, carriedBy)) return false;
             rescueAirAnchor = false;
             rescueSupport = support; rescueSupportLocal = support.transform.InverseTransformPoint(supported);
-            result = new Vector3(supported.x, supported.y, hero.transform.position.z);
+            result = new Vector3(supported.x, supported.y, ((UnityEngine.Component)hero).transform.position.z);
             return true;
         }
         // Revalidate the actual route travelled by this player, in reverse.
@@ -152,7 +152,7 @@ public sealed partial class CoopRuntime {
                     !StoryRescueRoute(hero, footprint.Position, supported)) continue;
                 rescueAirAnchor = false;
                 rescueSupport = support; rescueSupportLocal = support.transform.InverseTransformPoint(supported);
-                return new Vector3(supported.x, supported.y, hero.transform.position.z);
+                return new Vector3(supported.x, supported.y, ((UnityEngine.Component)hero).transform.position.z);
             }
             return null;
         }
@@ -203,7 +203,7 @@ public sealed partial class CoopRuntime {
                             !StoryRescueRoute(hero, origin, point) || !StoryAirRoute(hero, witness, point) ||
                             !StoryAirSpace(hero, point)) continue;
                         rescueSupport = null; rescueAirAnchor = true;
-                        return new Vector3(point.x, point.y, hero.transform.position.z);
+                        return new Vector3(point.x, point.y, ((UnityEngine.Component)hero).transform.position.z);
                     }
         }
         return null;
@@ -215,7 +215,7 @@ public sealed partial class CoopRuntime {
         var delta = to - from;
         if (delta.magnitude < .1f) return true;
         return !Physics2D.BoxCastAll(from + offset, size * .94f, 0, delta.normalized, delta.magnitude)
-            .Any(h => StoryScene(h.collider) && !h.collider.transform.IsChildOf(hero.transform) &&
+            .Any(h => StoryScene(h.collider) && !h.collider.transform.IsChildOf(((UnityEngine.Component)hero).transform) &&
                 (StoryDamage(h.collider) || StorySolid(h.collider, hero)) && h.distance < delta.magnitude - .05f);
     }
 
@@ -270,7 +270,7 @@ public sealed partial class CoopRuntime {
     private bool StorySolid(Collider2D collider, HeroController hero) {
         if (collider == null || !collider.enabled || !collider.gameObject.activeInHierarchy ||
             !StoryScene(collider) ||
-            collider.isTrigger || collider.transform.IsChildOf(hero.transform) ||
+            collider.isTrigger || collider.transform.IsChildOf(((UnityEngine.Component)hero).transform) ||
             collider.GetComponentInParent<ShadeView>() != null || collider.GetComponentInParent<HealthManager>() != null ||
             collider.gameObject.layer == (int)GlobalEnums.PhysLayers.ENEMIES ||
             collider.GetComponentInParent<Hkmp.Animation.RemoteVisualOpacity>() != null) return false;
@@ -279,7 +279,7 @@ public sealed partial class CoopRuntime {
     private void StoryBody(HeroController hero, out Vector2 size, out Vector2 offset) {
         if (Down) { size = rescueBodySize; offset = rescueBodyOffset; return; }
         var bounds = hero.GetComponent<Collider2D>().bounds;
-        size = bounds.size; offset = bounds.center - hero.transform.position;
+        size = bounds.size; offset = bounds.center - ((UnityEngine.Component)hero).transform.position;
         if (size.x < .1f || size.y < .1f) {
             // Native hazards may disable collision before invoking Die.
             // BoxCollider metadata remains available while bounds is empty.
@@ -287,7 +287,7 @@ public sealed partial class CoopRuntime {
             if (box != null) {
                 var scale = box.transform.lossyScale;
                 size = new Vector2(Math.Abs(box.size.x * scale.x), Math.Abs(box.size.y * scale.y));
-                offset = box.transform.TransformPoint(box.offset) - hero.transform.position;
+                offset = box.transform.TransformPoint(box.offset) - ((UnityEngine.Component)hero).transform.position;
             }
         }
     }
@@ -321,7 +321,7 @@ public sealed partial class CoopRuntime {
         StoryBody(hero, out var size, out var offset);
         return Physics2D.OverlapBoxAll(point + offset, size * .94f, 0)
             .Any(c => StoryScene(c) &&
-                !c.transform.IsChildOf(hero.transform) && (StoryDamage(c) || StorySolid(c, hero)));
+                !c.transform.IsChildOf(((UnityEngine.Component)hero).transform) && (StoryDamage(c) || StorySolid(c, hero)));
     }
     private bool StoryRescueRoute(HeroController hero, Vector2 from, Vector2 to, Collider2D carriedBy = null) {
         var delta = to - from; var distance = delta.magnitude;
@@ -394,7 +394,7 @@ public sealed partial class CoopRuntime {
                 (uint)m.Value <= rescueAnchorAccepted || (uint)m.Value > rescueAnchorRequest) return;
             rescueAnchorAccepted = (uint)m.Value; rescueAnchorPending = false; rescueAnchorFailures = 0;
             DeathPosition = new Vector3(m.X, m.Y, DeathPosition.z);
-            HeroController.instance.transform.position = DeathPosition;
+            ((UnityEngine.Component)HeroController.instance).transform.position = DeathPosition;
             Physics2D.SyncTransforms();
             CoopContext.OnLocalHeroWarped?.Invoke(DeathPosition);
             if (deathCamera != null) {

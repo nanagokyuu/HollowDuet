@@ -293,7 +293,7 @@ public sealed partial class CoopRuntime {
             EndLinkedSteel(); return;
         }
         deathScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-        DeathPosition = hero.transform.position; Down = true; downSerial++; localDownLifeVersion = 0;
+        DeathPosition = ((UnityEngine.Component)hero).transform.position; Down = true; downSerial++; localDownLifeVersion = 0;
         Lock(); SendDown();
     }
     private PersonalDeath CaptureLinkedDisconnectDeath() {

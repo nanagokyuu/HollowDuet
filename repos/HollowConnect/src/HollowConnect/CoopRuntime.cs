@@ -625,7 +625,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
                         SendDown(); RequestPersonalReturn();
                         break;
                     }
-                    rescued.transform.position = landing.Value;
+                    ((UnityEngine.Component)rescued).transform.position = landing.Value;
                     Physics2D.SyncTransforms();
                     localDownLifeVersion = m.Aux;
                     giveUpRequested = false;
@@ -771,7 +771,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         if (lockedHero != null && (Down || Resetting || Returning)) {
             lockedHero.RelinquishControl(); lockedHero.GetComponent<Rigidbody2D>().velocity = Vector2.zero;
             lockedHero.takeNoDamage = true; HeroBox.inactive = true;
-            if (Down) lockedHero.transform.position = Spectating ? SpectatorPosition() : DeathPosition;
+            if (Down) ((UnityEngine.Component)lockedHero).transform.position = Spectating ? SpectatorPosition() : DeathPosition;
         }
         shades.Synchronize();
         if (Time.unscaledTime >= nextPresence) { nextPresence = Time.unscaledTime + .1f; SendPresence(); }
@@ -887,10 +887,10 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             if (groundPos.HasValue) pos = groundPos.Value;
             else {
                 var activeHero = CoopContext.ActiveLocalHero?.Invoke();
-                pos = activeHero != null ? activeHero.transform.position : hero.transform.position;
+                pos = activeHero != null ? activeHero.transform.position : ((UnityEngine.Component)hero).transform.position;
             }
         } else {
-            pos = hero.transform.position;
+            pos = ((UnityEngine.Component)hero).transform.position;
         }
         var location = Vector3.zero;
         var hasMap = Playable && !changingScene && !Returning && !BenchwarpStarting && map.TryLocation(out location);
@@ -919,9 +919,9 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         deathScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
         BeginStoryRescuePlacement(self);
         var landing = FindRescuePosition(self);
-        DeathPosition = landing ?? self.transform.position;
+        DeathPosition = landing ?? ((UnityEngine.Component)self).transform.position;
         self.SetHeroParent(null);
-        self.transform.position = DeathPosition;
+        ((UnityEngine.Component)self).transform.position = DeathPosition;
         deathCamera = GameCameras.instance?.cameraController;
         if (deathCamera != null) {
             cameraMode = deathCamera.mode;
@@ -975,7 +975,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
     // Keep Godhome's established placement algorithm unchanged. Story rescue
     // uses a separate policy; formal death still belongs to PersonalDeath.
     private Vector3? FindLegacyRescuePosition(HeroController hero) {
-        var origin = hero.transform.position;
+        var origin = ((UnityEngine.Component)hero).transform.position;
         bool Ground(Vector2 point, out Vector3 position) {
             position = origin;
             // Guard the native extended ground query: without a hit it logs
@@ -1098,7 +1098,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         }
     }
     private void LateUpdate() {
-        if (Down && lockedHero != null) lockedHero.transform.position = Spectating ? SpectatorPosition() : DeathPosition;
+        if (Down && lockedHero != null) ((UnityEngine.Component)lockedHero).transform.position = Spectating ? SpectatorPosition() : DeathPosition;
     }
     internal GameObject PlayerObject(ushort id) => api.ClientManager.GetPlayer(id)?.PlayerObject;
     internal bool CanDreamNail(ushort id) {
@@ -1304,7 +1304,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         }
         if (Connected && Returning && !Resetting) {
             changingScene = false; Lock(true);
-            var pos = HeroController.instance.transform.position;
+            var pos = ((UnityEngine.Component)HeroController.instance).transform.position;
             Send(new Message { Kind = Kind.BenchReady, Serial = downSerial, Aux = sequence,
                 Scene = UnitySceneManager.GetActiveScene().name, X = pos.x, Y = pos.y });
         }
@@ -1389,7 +1389,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
 
     private static bool IsWarpBlocked(Collider2D collider, HeroController hero, string scene) {
         if (collider == null || !WarpRoomScene(collider.gameObject.scene.name, scene)) return false;
-        if (hero != null && (collider.gameObject == hero.gameObject || collider.transform.IsChildOf(hero.transform))) return false;
+        if (hero != null && (collider.gameObject == hero.gameObject || collider.transform.IsChildOf(((UnityEngine.Component)hero).transform))) return false;
         var damage = collider.GetComponent<DamageHero>();
         if (damage != null && damage.enabled && damage.damageDealt > 0) return true;
         // A fallback beside a native entrance must clear its exit trigger;
@@ -1423,7 +1423,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             }
             if (found) {
                 self.SetHeroParent(null);
-                self.transform.position = new Vector3(landing.x, landing.y, self.transform.position.z);
+                ((UnityEngine.Component)self).transform.position = new Vector3(landing.x, landing.y, ((UnityEngine.Component)self).transform.position.z);
                 Physics2D.SyncTransforms();
             }
         }
@@ -1440,7 +1440,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         }
         GameCameras.instance?.cameraController?.PositionToHero(false);
         GameManager.instance.FadeSceneIn();
-        CoopContext.OnLocalHeroWarped?.Invoke(self.transform.position);
+        CoopContext.OnLocalHeroWarped?.Invoke(((UnityEngine.Component)self).transform.position);
         warpEntry = null; warpScene = null;
     }
 
@@ -1511,10 +1511,10 @@ public sealed partial class CoopRuntime : MonoBehaviour {
                     var hero = HeroController.instance;
                     hero.SetHeroParent(null);
                     hero.GetComponent<Rigidbody2D>().velocity = Vector2.zero;
-                    hero.transform.position = new Vector3(pos.x, pos.y, hero.transform.position.z);
+                    ((UnityEngine.Component)hero).transform.position = new Vector3(pos.x, pos.y, ((UnityEngine.Component)hero).transform.position.z);
                     Physics2D.SyncTransforms();
-                    CoopContext.OnLocalHeroWarped?.Invoke(hero.transform.position);
-                    hero.SetHazardRespawn(hero.transform.position, hero.cState.facingRight); hero.ResetAirMoves();
+                    CoopContext.OnLocalHeroWarped?.Invoke(((UnityEngine.Component)hero).transform.position);
+                    hero.SetHazardRespawn(((UnityEngine.Component)hero).transform.position, hero.cState.facingRight); hero.ResetAirMoves();
                     RestoreWarpCamera(m.Scene, IsRadianceScene(m.Scene));
                     nativeTransitionAccepted = true;
                 }

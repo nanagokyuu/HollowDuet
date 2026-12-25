@@ -213,7 +213,7 @@ internal static class HollowConnectBridge {
 
     private static void HandleLocalHeroWarped(Vector3 pos) {
         if (!HeroSwitch.HornetActive || HornetSpawner.Hornet is not { } hero) return;
-        hero.transform.position = pos + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
+        ((UnityEngine.Component)hero).transform.position = pos + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
         if (hero.TryGetComponent<Rigidbody2D>(out var rb) && rb.simulated)
             rb.SetVelocity(Vector2.zero);
     }

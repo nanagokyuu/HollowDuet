@@ -92,7 +92,7 @@ internal sealed class HkmpInternals : IDisposable {
         publishedScaleX = scaleX;
 
         var knight = HeroController.UnsafeInstance;
-        var t = knight.transform;
+        var t = ((UnityEngine.Component)knight).transform;
         var knightPosition = t.position;
         var knightScale = t.localScale;
         t.position = position;

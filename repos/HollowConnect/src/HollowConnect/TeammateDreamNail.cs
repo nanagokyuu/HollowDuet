@@ -24,7 +24,7 @@ internal sealed class TeammateDreamNail : IDisposable {
     }
     private void Bind() {
         var hero = HeroController.instance;
-        var hitbox = hero == null ? null : hero.transform.Find("Dream Effects/Hitbox");
+        var hitbox = hero == null ? null : ((UnityEngine.Component)hero).transform.Find("Dream Effects/Hitbox");
         if (hitbox == null) return;
         swing = hitbox.GetComponent<TeammateDreamSwing>() ?? hitbox.gameObject.AddComponent<TeammateDreamSwing>();
         swing.Owner = this;

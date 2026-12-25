@@ -101,7 +101,7 @@ public sealed class CrystalHeartModule : ModuleBase {
         else {
             if (hero.cState.onGround) {
                 // The hop only pushes her up further when the lift alone leaves her on the ground, such as on a slope.
-                hero.transform.Translate(0f, KickUpHeight, 0f, Space.World);
+                ((UnityEngine.Component)hero).transform.Translate(0f, KickUpHeight, 0f, Space.World);
                 if (hero.CheckTouchingGround())
                     body.SetVelocity(new Vector2(body.GetVelocity().x, KickUpSpeed));
             }
@@ -181,7 +181,7 @@ public sealed class CrystalHeartModule : ModuleBase {
                 hero.StopAnimationControl();
                 hero.AffectedByGravity(false);
                 // A side entrance stands her on the floor; she flies on at the height of a launch from the ground.
-                if (hero.CheckTouchingGround()) hero.transform.Translate(0f, KickUpHeight, 0f, Space.World);
+                if (hero.CheckTouchingGround()) ((UnityEngine.Component)hero).transform.Translate(0f, KickUpHeight, 0f, Space.World);
                 PlayFlight(hero);
                 body.SetVelocity(new Vector2(direction * Speed, 0f));
                 continue;
@@ -277,15 +277,15 @@ public sealed class CrystalHeartModule : ModuleBase {
         var knight = HeroController.UnsafeInstance;
         if (!knight) return null;
         effects = new GameObject(EffectsName);
-        effects.transform.SetParent(hero.transform, false);
+        effects.transform.SetParent(((UnityEngine.Component)hero).transform, false);
         // Placed from the Knight's feet: the crystals' floor check must reach the floor under Hornet's.
         effects.transform.localPosition = new Vector3(0f, -HeroTargetModule.FeetDelta(), 0f);
         foreach (var path in effectPaths) {
-            var source = knight.transform.Find(path);
+            var source = ((UnityEngine.Component)knight).transform.Find(path);
             if (!source) continue;
             var copy = Object.Instantiate(source.gameObject, effects.transform, false);
             copy.name = source.name;
-            copy.transform.localPosition = knight.transform.InverseTransformPoint(source.position);
+            copy.transform.localPosition = ((UnityEngine.Component)knight).transform.InverseTransformPoint(source.position);
             // They're drawn around the Knight's flying body, which sits lower over his feet than her zap's.
             if (Array.IndexOf(flightEffects, copy.name) >= 0)
                 copy.transform.localPosition += Vector3.up * FlightEffectsRise;
@@ -387,6 +387,6 @@ public sealed class CrystalHeartModule : ModuleBase {
 
     private static Transform? KnightSounds(string child) {
         var knight = HeroController.UnsafeInstance;
-        return knight ? knight.transform.Find("Sounds/" + child) : null;
+        return knight ? ((UnityEngine.Component)knight).transform.Find("Sounds/" + child) : null;
     }
 }

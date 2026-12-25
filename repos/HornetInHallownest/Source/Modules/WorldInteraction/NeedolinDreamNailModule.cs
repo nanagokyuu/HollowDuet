@@ -144,7 +144,7 @@ public sealed class NeedolinDreamNailModule : ModuleBase {
             ElegyToggled(hero, playingElegy);
         }
 
-        var nearEntrance = playingElegy && IsDreamEntranceInRange(hero.transform.position);
+        var nearEntrance = playingElegy && IsDreamEntranceInRange(((UnityEngine.Component)hero).transform.position);
         SetMemoryInRange(nearEntrance);
         if (!nearEntrance) rangeEntryTime = -1f;
         else if (rangeEntryTime < 0f) rangeEntryTime = Time.time;
@@ -217,7 +217,7 @@ public sealed class NeedolinDreamNailModule : ModuleBase {
         Silksong::EventRegister.SendEvent("NEEDOLIN LOCK");
         hero.AddInputBlocker(inputBlocker);
         var effect = LoadEnterEffect();
-        if (effect) Object.Instantiate(effect, hero.transform.position, Quaternion.identity);
+        if (effect) Object.Instantiate(effect, ((UnityEngine.Component)hero).transform.position, Quaternion.identity);
         ZoomCamera(-1f, DeepEnterTime);
         yield return new WaitForSeconds(DeepEnterTime);
         if (!hero) yield break;
@@ -290,7 +290,7 @@ public sealed class NeedolinDreamNailModule : ModuleBase {
             tag = DreamAttackTag,
             layer = HeroAttackLayer
         };
-        hitboxGo.transform.SetParent(hero.transform, false);
+        hitboxGo.transform.SetParent(((UnityEngine.Component)hero).transform, false);
         var c = hitboxGo.AddComponent<CircleCollider2D>();
         c.isTrigger = true;
         c.radius = Radius;

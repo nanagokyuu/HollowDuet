@@ -38,7 +38,7 @@ public sealed class HornetSpawner : ModuleBase {
     }
 
     private static Vector3 SpawnPosition => HeroController.UnsafeInstance
-        ? HeroController.UnsafeInstance.transform.position
+        ? ((UnityEngine.Component)HeroController.UnsafeInstance).transform.position
         : Vector3.zero;
 
     public override string Id => "spawn";

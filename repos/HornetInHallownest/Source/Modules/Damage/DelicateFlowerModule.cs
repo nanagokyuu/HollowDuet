@@ -58,9 +58,9 @@ public sealed class DelicateFlowerModule : ModuleBase {
 
     // The Knight's own effect stays hidden with him while Hornet plays (KnightPresence), so she gets a copy.
     private static void PlayEffect(HeroController knight, SHeroController hero) {
-        var source = knight.transform.Find("White_Flower_Break");
+        var source = ((UnityEngine.Component)knight).transform.Find("White_Flower_Break");
         if (!source) return;
-        var effect = Object.Instantiate(source.gameObject, hero.transform.position, source.rotation);
+        var effect = Object.Instantiate(source.gameObject, ((UnityEngine.Component)hero).transform.position, source.rotation);
         foreach (var renderer in effect.GetComponentsInChildren<Renderer>(true)) renderer.enabled = true;
         foreach (var fsm in effect.GetComponentsInChildren<PlayMakerFSM>(true)) fsm.enabled = true;
         effect.SetActive(true);

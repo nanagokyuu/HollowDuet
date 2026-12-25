@@ -45,7 +45,7 @@ internal static class LocalStoryScene {
             if (platform == null || !IsTraversalPlatform(platform.gameObject)) return true;
         }
         var hero = HeroController.instance;
-        return hero != null && collider != null && collider.transform.IsChildOf(hero.transform);
+        return hero != null && collider != null && collider.transform.IsChildOf(((UnityEngine.Component)hero).transform);
     }
 
     private static void Enter(On.TriggerEnterEvent.orig_OnTriggerEnter2D orig, TriggerEnterEvent self, Collider2D collider) {

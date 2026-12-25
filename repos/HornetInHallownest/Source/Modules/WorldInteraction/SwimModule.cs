@@ -59,7 +59,7 @@ public sealed class SwimModule : ModuleBase {
                 if (water) SuppressRegionFsm(region);
                 activeRegion = region;
                 if (activeWc) activeWc.waterBounds = region.bounds;
-                if (carrier != null) SyncCarrierToSurface(carrier, region, hero.transform.position.y);
+                if (carrier != null) SyncCarrierToSurface(carrier, region, ((UnityEngine.Component)hero).transform.position.y);
             }
             return;
         }
@@ -103,7 +103,7 @@ public sealed class SwimModule : ModuleBase {
                 // Silksong 1.1's HeroWaterController.FixedUpdate pins body.position.y to insideRegion.HeroSurfaceY
                 // (= transform.position.y + 0.4f). Place the carrier so HeroSurfaceY equals Hornet's snapped Y,
                 // otherwise she teleports to y = 0.4 and falls out of the world.
-                SyncCarrierToSurface(c, region, hero.transform.position.y);
+                SyncCarrierToSurface(c, region, ((UnityEngine.Component)hero).transform.position.y);
                 wc.EnterWaterRegion(c);
                 // so that TumbleOut's exit-recoil picks the correct side
                 wc.waterBounds = region.bounds;
@@ -120,10 +120,10 @@ public sealed class SwimModule : ModuleBase {
     // The controller never re-levels vertically, so this snap sets her depth. Prevent snapping into terrain.
     private void SnapToSurface(SHero hero, Collider2D region, float offset) {
         var surfaceY = region.bounds.max.y + offset;
-        var p = hero.transform.position;
+        var p = ((UnityEngine.Component)hero).transform.position;
         var rise = surfaceY - p.y;
         var blocked = rise > 0f && Physics2D.Raycast(p, Vector2.up, rise, terrainMask).collider != null;
-        if (!blocked) hero.transform.position = new Vector3(p.x, surfaceY, p.z);
+        if (!blocked) ((UnityEngine.Component)hero).transform.position = new Vector3(p.x, surfaceY, p.z);
         LogDebug($"enter '{region.name}' surfaceY={surfaceY:F2} fromY={p.y:F2} " + (blocked ? "terrain overhead -> float in place" : "snapped to surface"));
     }
 

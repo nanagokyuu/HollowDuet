@@ -99,7 +99,7 @@ internal sealed class ProgressPickupService : IDisposable {
             (Action<Action<T>, T>)((orig, component) => {
                 var field = key(component);
                 if (!ProgressCatalog.IsPickup(field) || CoopMod.Statistics.NativePickups == null ||
-                    HeroController.instance != null && component.transform.IsChildOf(HeroController.instance.transform) ||
+                    HeroController.instance != null && component.transform.IsChildOf(((UnityEngine.Component)HeroController.instance).transform) ||
                     !component.GetComponents<PlayMakerFSM>().Any(f => Keys(f.Fsm).Contains(field)) && !PickupScenery(component.gameObject, field)) { orig(component); return; }
                 var before = readKey; readKey = field;
                 try { orig(component); } finally { readKey = before; }
@@ -121,7 +121,7 @@ internal sealed class ProgressPickupService : IDisposable {
     private bool CanAdapt(Fsm fsm, string key) {
         if (!ProgressCatalog.IsPickup(key) || PlayerData.instance == null || CoopMod.Statistics.NativePickups == null ||
             fsm?.GameObject == null || !fsm.GameObject.scene.IsValid() ||
-            HeroController.instance != null && fsm.GameObject.transform.IsChildOf(HeroController.instance.transform)) return false;
+            HeroController.instance != null && fsm.GameObject.transform.IsChildOf(((UnityEngine.Component)HeroController.instance).transform)) return false;
         return Keys(fsm).Contains(key);
     }
     private HashSet<string> Keys(Fsm fsm) {

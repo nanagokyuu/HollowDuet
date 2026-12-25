@@ -137,7 +137,7 @@ public sealed class DeathModule : ModuleBase {
         var dead = hero.cState.dead;
         if (dead && !wasDead && !handling) {
             handling = true;
-            if (HollowConnectBridge.TryInterceptDeath(hero.transform.position, BeginNativeDeathFallback)) {
+            if (HollowConnectBridge.TryInterceptDeath(((UnityEngine.Component)hero).transform.position, BeginNativeDeathFallback)) {
                 interceptedDown = true;
                 EnterInterceptedDown(hero);
             } else {
@@ -216,7 +216,7 @@ public sealed class DeathModule : ModuleBase {
             return;
         }
 
-        hero.transform.position = revivePos + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
+        ((UnityEngine.Component)hero).transform.position = revivePos + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
         RestoreHeroPhysicsAndBox(hero);
 
         SPlayerData.instance.health = 1;
@@ -294,7 +294,7 @@ public sealed class DeathModule : ModuleBase {
             // HK's "Hero Death Anim" logic
             "COLOSSEUM" => ("Room_Colosseum_02", new Vector2(27.2f, 45.6f)),
             "FINAL_BOSS" => ("Room_Final_Boss_Atrium", new Vector2(219f, 10f)),
-            _ => (GameManager.instance.GetSceneNameString(), (Vector2)hero.transform.position),
+            _ => (GameManager.instance.GetSceneNameString(), (Vector2)((UnityEngine.Component)hero).transform.position),
         };
         spd.HeroCorpseMarkerGuid = null;
         // Confessor Jiji finds and summons a lost shade by these. HK spawns its own shade only while soulLimited, which
@@ -496,7 +496,7 @@ public sealed class DeathModule : ModuleBase {
             return;
         }
 
-        if (knight) hero.transform.position = knight.transform.position;
+        if (knight) ((UnityEngine.Component)hero).transform.position = ((UnityEngine.Component)knight).transform.position;
         if (hero.TryGetComponent<Rigidbody2D>(out var rb)) {
             rb.bodyType = RigidbodyType2D.Dynamic;
             rb.simulated = true;

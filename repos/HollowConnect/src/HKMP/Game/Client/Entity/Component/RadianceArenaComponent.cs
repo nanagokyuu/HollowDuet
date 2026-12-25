@@ -114,7 +114,7 @@ internal sealed class RadianceArenaComponent : EntityComponent {
         if (locks != null)
             foreach (var area in locks.ToArray()) if (area != null) camera.ReleaseLock(area);
         var areas = arena.GetComponentsInChildren<CameraLockArea>(false).Where(a => a.isActiveAndEnabled &&
-            a.GetComponents<Collider2D>().Any(c => c.enabled && c.OverlapPoint(hero.transform.position)))
+            a.GetComponents<Collider2D>().Any(c => c.enabled && c.OverlapPoint(((UnityEngine.Component)hero).transform.position)))
             .OrderBy(a => a.maxPriority).ToArray();
         foreach (var area in areas) camera.LockToArea(area);
         camera.SetMode(areas.Length == 0 ? CameraController.CameraMode.FOLLOWING : CameraController.CameraMode.LOCKED);

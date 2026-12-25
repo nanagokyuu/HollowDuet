@@ -236,7 +236,7 @@ public sealed class SceneFixesModule : ModuleBase {
     private void FaceKingAtPathOfPainEnd(Silksong::HeroController hero) {
         if (pathOfPainConvo is null || pathOfPainConvo.ActiveStateName != "Hero Anim") return;
         var king = pathOfPainKing!;
-        var kingRight = king.position.x > hero.transform.position.x;
+        var kingRight = king.position.x > ((UnityEngine.Component)hero).transform.position.x;
         if (kingRight == hero.cState.facingRight) return;
         if (kingRight) hero.FaceRight();
         else hero.FaceLeft();

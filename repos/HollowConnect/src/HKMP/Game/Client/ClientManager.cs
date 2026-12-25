@@ -1232,7 +1232,7 @@ internal class ClientManager : IClientManager {
             return;
         }
 
-        var heroTransform = HeroController.instance.transform;
+        var heroTransform = ((UnityEngine.Component)HeroController.instance).transform;
         // Some native/manual-load entrances do not invoke the hooked hero
         // callback. A ready local hero still publishes exactly one room visit.
         if (_publishedSceneHandle != UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle &&
@@ -1284,7 +1284,7 @@ internal class ClientManager : IClientManager {
 
         // If we do have a HeroController instance, use its values
         if (HeroController.instance) {
-            var transform = HeroController.instance.transform;
+            var transform = ((UnityEngine.Component)HeroController.instance).transform;
             var transformPos = transform.position;
 
             position = new Vector2(transformPos.x, transformPos.y);

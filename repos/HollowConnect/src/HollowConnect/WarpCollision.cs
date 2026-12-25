@@ -18,10 +18,10 @@ public sealed partial class CoopRuntime {
             var x = box.transform.TransformVector(new Vector3(box.size.x, 0, 0));
             var y = box.transform.TransformVector(new Vector3(0, box.size.y, 0));
             size = new Vector2(Math.Abs(x.x) + Math.Abs(y.x), Math.Abs(x.y) + Math.Abs(y.y));
-            offset = box.transform.TransformPoint(box.offset) - hero.transform.position;
+            offset = box.transform.TransformPoint(box.offset) - ((UnityEngine.Component)hero).transform.position;
         } else {
             var bounds = collider != null ? collider.bounds : default;
-            size = bounds.size; offset = bounds.center - hero.transform.position;
+            size = bounds.size; offset = bounds.center - ((UnityEngine.Component)hero).transform.position;
         }
         return Party.Finite(size.x) && Party.Finite(size.y) && Party.Finite(offset.x) && Party.Finite(offset.y) &&
             size.x > .01f && size.y > .01f;

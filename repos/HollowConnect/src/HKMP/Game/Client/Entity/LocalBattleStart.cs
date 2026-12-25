@@ -135,7 +135,7 @@ internal sealed class LocalBattleStart {
     private bool LocalHeroInside() {
         var hero = HeroController.instance;
         return hero != null && hero.gameObject.activeInHierarchy && trigger != null && trigger.enabled &&
-            trigger.OverlapPoint(hero.transform.position);
+            trigger.OverlapPoint(((UnityEngine.Component)hero).transform.position);
     }
     private bool NativeCombatStarted() => collectorWake != null ? battle.ActiveStateName == "Start" :
         battle.ActiveStateName == "Battling" && battle.FsmVariables.FindFsmInt("Battle Enemies") is { Value: > 0 };

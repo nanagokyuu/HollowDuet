@@ -167,8 +167,8 @@ public sealed class HeroTargetModule : ModuleBase {
         if (gm.RespawningHero || hero.cState.dead || !knight.isHeroInPosition) return;
         if (hero.transitionState != Silksong::GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION) return;
 
-        var kt = knight.transform;
-        var position = hero.transform.position;
+        var kt = ((UnityEngine.Component)knight).transform;
+        var position = ((UnityEngine.Component)hero).transform.position;
         kt.position = new Vector3(position.x, position.y, kt.position.z);
     }
 
@@ -194,7 +194,7 @@ public sealed class HeroTargetModule : ModuleBase {
             return;
         }
 
-        var kt = knight.transform;
+        var kt = ((UnityEngine.Component)knight).transform;
         var ks = knight.cState;
         var hs = hornet.cState;
         var savedPosition = kt.position;
@@ -203,7 +203,7 @@ public sealed class HeroTargetModule : ModuleBase {
         var (falling, lookingUp, lookingDown, facingRight, dashing, hazardDeath) =
             (ks.falling, ks.lookingUp, ks.lookingDown, ks.facingRight, ks.dashing, ks.hazardDeath);
 
-        kt.position = hornet.transform.position;
+        kt.position = ((UnityEngine.Component)hornet).transform.position;
         knight.current_velocity = hornet.current_velocity;
         knight.transitionState = (HeroTransitionState)hornet.transitionState;
         // Silksong sets `falling` at zero vertical velocity too (hanging on a ledge); HK only while moving down, and its
@@ -231,7 +231,7 @@ public sealed class HeroTargetModule : ModuleBase {
     private void OnSoulOrbActivate(Action<SoulOrb> orig, SoulOrb self) {
         orig(self);
         if (HeroSwitch.HornetActive && HornetSpawner.Hornet is { } hero)
-            self.target = hero.transform;
+            self.target = ((UnityEngine.Component)hero).transform;
     }
 
     private void OnAddMpCharge(Action<HeroController, int> orig, HeroController self, int amount) {

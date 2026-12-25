@@ -76,9 +76,9 @@ internal sealed class HkmpLink : IHkmpLink {
     public void HornetActiveUpdate(Silksong::HeroController hero) {
         TrackLocalHornet(hero);
         if (!internals.Connected || HeroSwitch.BothActive) return;
-        internals.PublishLocalHero(hero.transform);
-        FollowOwnName(hero.transform);
-        SendStateChanges(hero.transform);
+        internals.PublishLocalHero(((UnityEngine.Component)hero).transform);
+        FollowOwnName(((UnityEngine.Component)hero).transform);
+        SendStateChanges(((UnityEngine.Component)hero).transform);
         TickHornetResends();
     }
 
@@ -126,7 +126,7 @@ internal sealed class HkmpLink : IHkmpLink {
         hornetBody = hero.GetComponent<MeshRenderer>();
         sentBodyVisible = null;
 
-        localEffects = HornetEffects.Resolve(hero.transform);
+        localEffects = HornetEffects.Resolve(((UnityEngine.Component)hero).transform);
         sentEffects = new EffectState?[localEffects.Length];
         animatorTargets.Clear();
         animatorTargets[animator] = 0;
@@ -154,7 +154,7 @@ internal sealed class HkmpLink : IHkmpLink {
         // Moved over Hornet rather than reparented: HKMP looks the name up under the Knight (disconnect, name toggle, reconnect).
         if (!ownName) {
             // Created by HKMP on connect
-            ownName = HeroController.UnsafeInstance.transform.Find(UsernameObjectName);
+            ownName = ((UnityEngine.Component)HeroController.UnsafeInstance).transform.Find(UsernameObjectName);
             if (!ownName) return;
             ownNameLocalPosition = ownName.localPosition;
             ownName.GetComponent<MeshRenderer>().enabled = true;

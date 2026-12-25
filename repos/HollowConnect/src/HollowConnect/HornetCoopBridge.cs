@@ -199,7 +199,7 @@ public sealed partial class CoopRuntime {
             deathScene = UnitySceneManager.GetActiveScene().name;
             DeathPosition = hornetDeathPos;
             self.SetHeroParent(null);
-            self.transform.position = DeathPosition;
+            ((UnityEngine.Component)self).transform.position = DeathPosition;
             Down = true; downSerial++; localDownLifeVersion = 0;
             Lock();
             CoopContext.SetLocalHeroHidden?.Invoke(true);
@@ -213,12 +213,12 @@ public sealed partial class CoopRuntime {
         personalDeath = new PersonalDeath(self, runNativeHornetDeath, hornetDeathPos);
         deathScene = UnitySceneManager.GetActiveScene().name;
         self.SetHeroParent(null);
-        self.transform.position = hornetDeathPos;
+        ((UnityEngine.Component)self).transform.position = hornetDeathPos;
         Physics2D.SyncTransforms();
         BeginStoryRescuePlacement(self);
         var landing = FindRescuePosition(self);
         DeathPosition = landing ?? hornetDeathPos;
-        self.transform.position = DeathPosition;
+        ((UnityEngine.Component)self).transform.position = DeathPosition;
         deathCamera = GameCameras.instance?.cameraController;
         if (deathCamera != null) {
             cameraMode = deathCamera.mode;

@@ -87,8 +87,8 @@ internal sealed class MapService : IDisposable {
         var height = map.inRoom ? map.doorSceneHeight : ReflectionHelper.GetField<GameMap, float>(map, "sceneHeight");
         var ox = map.inRoom ? map.doorOriginOffsetX : ReflectionHelper.GetField<GameMap, float>(map, "originOffsetX");
         var oy = map.inRoom ? map.doorOriginOffsetY : ReflectionHelper.GetField<GameMap, float>(map, "originOffsetY");
-        var x = map.inRoom ? map.doorX : hero.transform.position.x;
-        var y = map.inRoom ? map.doorY : hero.transform.position.y;
+        var x = map.inRoom ? map.doorX : ((UnityEngine.Component)hero).transform.position.x;
+        var y = map.inRoom ? map.doorY : ((UnityEngine.Component)hero).transform.position.y;
         if (!Geometry.TryProject(center.x, center.y, size.x, size.y, width, height, ox, oy, x, y, out var mx, out var my))
             return TryCachedLocation(map, activeScene, out location);
         location = new Vector3(mx, my, -1);
@@ -165,7 +165,7 @@ internal sealed class MapService : IDisposable {
             var fresh = CoopRuntime.Now - p.Seen < 2;
             var viewport = Vector3.zero;
             if (!open && fresh && s.Scene == CoopContext.LocalScene) {
-                viewport = camera.WorldToViewportPoint(new Vector3(s.X, s.Y, HeroController.instance.transform.position.z));
+                viewport = camera.WorldToViewportPoint(new Vector3(s.X, s.Y, ((UnityEngine.Component)HeroController.instance).transform.position.z));
                 if (viewport.z > 0 && viewport.x >= 0 && viewport.x <= 1 && viewport.y >= 0 && viewport.y <= 1) continue;
             }
             var selected = pair.Key == runtime.Selected ? "◆ " : "";

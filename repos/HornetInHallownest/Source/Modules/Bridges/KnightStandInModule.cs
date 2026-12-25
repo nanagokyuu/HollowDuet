@@ -96,14 +96,14 @@ public sealed class KnightStandInModule : ModuleBase {
             var heroRenderer = hero.GetComponent<MeshRenderer>();
             while (standIn && IsShown() && hero && !heroShown && (hero.controlReqlinquished || !hero.acceptingInput)) {
                 heroRenderer.enabled = true;
-                if (!standIn.IsChildOf(hero.transform)) {
+                if (!standIn.IsChildOf(((UnityEngine.Component)hero).transform)) {
                     // A Knight sprite faces left at a positive x scale.
                     if (standIn.lossyScale.x < 0f != hero.cState.facingRight) {
                         if (standIn.lossyScale.x < 0f) hero.FaceRight();
                         else hero.FaceLeft();
                     }
 
-                    hero.transform.position = standIn.position + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
+                    ((UnityEngine.Component)hero).transform.position = standIn.position + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
                 }
 
                 var clip = animator && animator.CurrentClip is { } current && clips.TryGetValue(current.name, out var mapped)

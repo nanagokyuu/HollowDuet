@@ -389,7 +389,7 @@ public sealed class SceneTransitionModule : ModuleBase {
         var knight = HeroController.UnsafeInstance;
         if (!knight) return;
         SnapHornetToKnight(knight);
-        LogDebug($"set hornet entry to position {knight.transform.position}");
+        LogDebug($"set hornet entry to position {((UnityEngine.Component)knight).transform.position}");
     }
 
     // Relinquish control and let the "Lift Move" FSM carry the hero: it parents the global "Hero" var to elev_main
@@ -417,7 +417,7 @@ public sealed class SceneTransitionModule : ModuleBase {
 
         var grabbed = false;
         for (var i = 0; i < 600 && hero; i++) {
-            var parent = hero.transform.parent;
+            var parent = ((UnityEngine.Component)hero).transform.parent;
             if (parent && parent.name == "elev_main") {
                 if (!grabbed) {
                     // The lift parented her at her stale position (huge frozen offset) and its own SetPosition(Hero) is
@@ -425,7 +425,7 @@ public sealed class SceneTransitionModule : ModuleBase {
                     // stand point, so its localPosition rides her correctly. Read off her actual parent, not a global
                     // Find that would race the departing scene's copy.
                     var entrance = parent.Find("elev_entrance");
-                    if (entrance) hero.transform.localPosition = entrance.localPosition;
+                    if (entrance) ((UnityEngine.Component)hero).transform.localPosition = entrance.localPosition;
                     grabbed = true;
                 }
             }
@@ -495,7 +495,7 @@ public sealed class SceneTransitionModule : ModuleBase {
     private static void SnapHornetToKnight(HeroController knight) {
         var hornet = HornetSpawner.HornetRoot;
         if (!hornet) return;
-        hornet.transform.position = knight.transform.position;
+        hornet.transform.position = ((UnityEngine.Component)knight).transform.position;
         var rb = hornet.GetComponent<Rigidbody2D>();
         if (rb && rb.simulated) rb.SetVelocity(Vector2.zero);
     }

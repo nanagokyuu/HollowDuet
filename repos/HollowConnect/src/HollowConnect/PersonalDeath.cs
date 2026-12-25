@@ -41,7 +41,7 @@ internal sealed class PersonalDeath {
         Destination = dream ? dreamScene : benchScene;
         Marker = dream ? "door_dreamReturn" : benchMarker;
         RespawnType = dream ? 2 : benchType;
-        Position = position ?? hero.transform.position; OriginHandle = UnitySceneManager.GetActiveScene().handle;
+        Position = position ?? ((UnityEngine.Component)hero).transform.position; OriginHandle = UnitySceneManager.GetActiveScene().handle;
     }
 
     internal void Start() {
@@ -52,7 +52,7 @@ internal sealed class PersonalDeath {
         pd.SetString("respawnScene", benchScene); pd.SetString("respawnMarkerName", benchMarker);
         pd.SetInt("respawnType", benchType); pd.SetBool("respawnFacingRight", benchFacing);
         pd.SetString("dreamReturnScene", dreamScene); pd.SetString("bossReturnEntryGate", bossGate);
-        hero.transform.position = Position;
+        ((UnityEngine.Component)hero).transform.position = Position;
         hero.cState.dead = false;
         pd.SetInt("health", 0); pd.SetInt("healthBlue", 0);
         // Run on the native hero, so disconnecting/stopping our wait coroutine

@@ -43,7 +43,7 @@ public sealed partial class CoopRuntime {
             linkedSprings = fsms.Where(f => f.FsmName == "Spa Region").ToArray();
         }
         if (PlayerData.instance.GetBool("atBench") && linkedBenches.Any(f => f != null && f.gameObject.activeInHierarchy &&
-            Vector2.Distance(f.transform.position, hero.transform.position) < 4)) return LinkedRestKind.Bench;
+            Vector2.Distance(f.transform.position, ((UnityEngine.Component)hero).transform.position) < 4)) return LinkedRestKind.Bench;
         if (linkedSprings.Any(f => f != null && f.gameObject.activeInHierarchy &&
             (f.ActiveStateName == "Stay" || f.ActiveStateName == "Heal Pause" || f.ActiveStateName == "Healing" || f.ActiveStateName == "Heal")))
             return LinkedRestKind.Spring;

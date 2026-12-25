@@ -199,7 +199,7 @@ public sealed partial class CoopRuntime {
         var bench = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<PlayMakerFSM>(true))
             .FirstOrDefault(f => f.name == "RestBench" && f.FsmName == "Bench Control");
         return bench != null && bench.ActiveStateName == "Resting" &&
-            Vector2.Distance(hero.transform.position, bench.transform.position) < 6;
+            Vector2.Distance(((UnityEngine.Component)hero).transform.position, bench.transform.position) < 6;
     }
     private static void ResumeEmergencyGame(GameManager gm) {
         Time.timeScale = 1f; gm.isPaused = false; gm.SetState(GameState.PLAYING);

@@ -30,7 +30,7 @@ internal class DreamPlatformComponent : EntityComponent {
     private bool IsLocalTrigger(Collider2D collider, GameObject sender, bool inner) {
         var platform = IsControlled ? _platform.Client : _platform.Host;
         var hero = HeroController.instance;
-        return platform != null && hero != null && collider != null && collider.transform.IsChildOf(hero.transform) &&
+        return platform != null && hero != null && collider != null && collider.transform.IsChildOf(((UnityEngine.Component)hero).transform) &&
             sender == (inner ? platform.innerCollider.gameObject : platform.outerCollider.gameObject);
     }
     private void OnEntered(Collider2D collider, GameObject sender) {

@@ -114,7 +114,7 @@ internal sealed class ShadeView : MonoBehaviour, IHitResponder {
         var hero = HeroController.instance;
         // Remote HKMP slash clones and enemy projectiles must never send a
         // second local rescue request. Only the living local hero may hit it.
-        if (hero == null || source == null || !source.activeInHierarchy || !source.transform.IsChildOf(hero.transform)) return;
+        if (hero == null || source == null || !source.activeInHierarchy || !source.transform.IsChildOf(((UnityEngine.Component)hero).transform)) return;
         // Original nail swings use the damages_enemy FSM; some attack objects
         // use DamageEnemies instead. Both reach IHitResponder via HitTaker.
         var damage = source.GetComponent<DamageEnemies>();

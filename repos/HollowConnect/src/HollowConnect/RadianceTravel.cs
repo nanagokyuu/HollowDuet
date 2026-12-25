@@ -110,7 +110,7 @@ public sealed partial class CoopRuntime {
         bool OverlapsHero(CameraLockArea area) {
             var areaColliders = area.GetComponents<Collider2D>().Where(c => c.isActiveAndEnabled).ToArray();
             if (heroColliders.Length == 0)
-                return areaColliders.Any(c => c.OverlapPoint(hero.transform.position));
+                return areaColliders.Any(c => c.OverlapPoint(((UnityEngine.Component)hero).transform.position));
             return areaColliders.Any(areaCollider => heroColliders.Any(heroCollider =>
                 Physics2D.Distance(areaCollider, heroCollider).isOverlapped));
         }

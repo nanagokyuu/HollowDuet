@@ -28,7 +28,7 @@ public sealed class DashGeoPickupModule : ModuleBase {
 
     public override void HornetActiveUpdate(Silksong::HeroController hero) {
         if (!heroBox) {
-            var hb = hero.transform.Find("HeroBox");
+            var hb = ((UnityEngine.Component)hero).transform.Find("HeroBox");
             if (hb) heroBox = hb.GetComponent<Collider2D>();
         }
 

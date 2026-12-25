@@ -57,7 +57,7 @@ internal static class LocalBarrierEvents {
         var body = source.Object.Client;
         var trigger = body == null ? null : body.GetComponentsInChildren<Collider2D>(true).FirstOrDefault(c =>
             c.name == "Alert Range New" && c.isTrigger);
-        return trigger == null || !trigger.enabled || !trigger.gameObject.activeInHierarchy || !trigger.OverlapPoint(hero.transform.position);
+        return trigger == null || !trigger.enabled || !trigger.gameObject.activeInHierarchy || !trigger.OverlapPoint(((UnityEngine.Component)hero).transform.position);
     }
     private static bool AllowsBattleStart(HutongGames.PlayMaker.Fsm receiver, string signal) =>
         LocalBattleSignals.Allows(receiver, signal, replaySource, replayState);

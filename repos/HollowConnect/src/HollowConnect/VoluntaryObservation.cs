@@ -64,7 +64,7 @@ public sealed partial class CoopRuntime {
         observationHero = HeroController.instance; observationCamera = GameCameras.instance.cameraController;
         observationPlayerData = PlayerData.instance; observationProfile = GameManager.instance.profileID;
         observationSceneHandle = UnitySceneManager.GetActiveScene().handle; observationScene = CoopContext.LocalScene;
-        observationOrigin = observationHero.transform.position; observationCameraOrigin = observationCamera.transform.position;
+        observationOrigin = ((UnityEngine.Component)observationHero).transform.position; observationCameraOrigin = observationCamera.transform.position;
         observationSimulated = observationHero.GetComponent<Rigidbody2D>().simulated;
         observationDamage = observationHero.takeNoDamage; observationHeroBox = HeroBox.inactive;
         observationAccepted = observationExitRequested = observationOffline = observationBenchArrived = false;
@@ -79,7 +79,7 @@ public sealed partial class CoopRuntime {
         CoopContext.SetLocalHeroControlLocked?.Invoke(true);
         observationHero.RelinquishControl(); observationHero.takeNoDamage = true; HeroBox.inactive = true;
         var body = observationHero.GetComponent<Rigidbody2D>(); body.velocity = Vector2.zero; body.simulated = false;
-        if (UnitySceneManager.GetActiveScene().handle == observationSceneHandle) observationHero.transform.position = observationOrigin;
+        if (UnitySceneManager.GetActiveScene().handle == observationSceneHandle) ((UnityEngine.Component)observationHero).transform.position = observationOrigin;
         foreach (var collider in observationHero.GetComponentsInChildren<Collider2D>(true)) {
             if (!observationColliders.ContainsKey(collider)) observationColliders[collider] = collider.enabled;
             collider.enabled = false;
@@ -215,7 +215,7 @@ public sealed partial class CoopRuntime {
         }
         if (Resetting && Connected) { retryScene = "Town"; changingScene = false; Lock(true); yield break; }
         if (observationOffline || !Connected) { CompleteObservationReturn(); yield break; }
-        var pos = HeroController.instance.transform.position;
+        var pos = ((UnityEngine.Component)HeroController.instance).transform.position;
         Send(new Message { Kind = Kind.ObservationReady, Serial = observationSerial, Aux = sequence, Scene = "Town", X = pos.x, Y = pos.y });
     }
     private void TickObservation() {
@@ -259,7 +259,7 @@ public sealed partial class CoopRuntime {
     }
     private bool NonCombatAttack(GameObject source) {
         if (source == null) return false;
-        if (Observing && HeroController.instance != null && source.transform.IsChildOf(HeroController.instance.transform)) return true;
+        if (Observing && HeroController.instance != null && source.transform.IsChildOf(((UnityEngine.Component)HeroController.instance).transform)) return true;
         var owner = AttackSourcePlayer(source);
         if (owner >= 0 && owner != LocalId) return Peers.TryGetValue((ushort)owner, out var peer) && Party.Observer(peer.Life);
         return Observing && (owner == LocalId || source.GetComponent<DamageEnemies>() != null || source.GetComponent<DamageEffectTicker>() != null);

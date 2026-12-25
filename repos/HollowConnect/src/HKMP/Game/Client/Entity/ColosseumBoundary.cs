@@ -47,7 +47,7 @@ internal sealed class ColosseumBoundary : MonoBehaviour {
         Physics2D.SyncTransforms();
         var limit = wall.bounds;
         var bounds = collider.bounds;
-        var position = hero.transform.position;
+        var position = ((UnityEngine.Component)hero).transform.position;
         var velocity = body.velocity;
         if (edge == Edge.Ceiling) {
             if (bounds.max.x <= limit.min.x || bounds.min.x >= limit.max.x || bounds.max.y <= limit.min.y) return;
@@ -67,7 +67,7 @@ internal sealed class ColosseumBoundary : MonoBehaviour {
                 velocity.x = Mathf.Min(velocity.x, 0);
             }
         }
-        hero.transform.position = position;
+        ((UnityEngine.Component)hero).transform.position = position;
         body.position = position;
         body.velocity = velocity;
     }

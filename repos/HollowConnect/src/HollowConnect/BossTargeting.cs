@@ -14,7 +14,7 @@ public sealed partial class CoopRuntime {
             var owner = Hkmp.Animation.AttackOwnership.RemoteOwner(source);
             if (owner >= 0) return owner;
             var hero = HeroController.instance;
-            if (hero != null && source.transform.IsChildOf(hero.transform)) return LocalId;
+            if (hero != null && source.transform.IsChildOf(((UnityEngine.Component)hero).transform)) return LocalId;
             foreach (var id in Peers.Keys) {
                 var avatar = PlayerObject(id);
                 if (avatar != null && source.transform.IsChildOf(avatar.transform)) return id;

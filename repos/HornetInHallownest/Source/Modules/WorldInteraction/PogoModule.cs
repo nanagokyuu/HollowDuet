@@ -32,7 +32,7 @@ public sealed class PogoModule : ModuleBase {
     ) {
         var result = orig(self, target, isFirstHit);
         var hero = HeroSwitch.HornetActive ? HornetSpawner.Hornet : null;
-        if (!hero || !target || !self.transform.IsChildOf(hero.transform)) return result;
+        if (!hero || !target || !self.transform.IsChildOf(((UnityEngine.Component)hero).transform)) return result;
         var shroom = target.GetComponentInParent<BounceShroom>();
         if (!shroom || !shroom.active) return result;
 
@@ -163,7 +163,7 @@ public sealed class PogoModule : ModuleBase {
             // BounceLarge parents its particles to HeroController.instance (HK's inert Knight) -> re-parent onto Hornet.
             var hp = BounceShroom.heroParticles;
             if (hp) {
-                hp.transform.SetParent(hero.transform, false);
+                hp.transform.SetParent(((UnityEngine.Component)hero).transform, false);
                 hp.transform.localPosition = new Vector3(0f, -1.5f, -0.002f);
             }
         } catch (Exception e) {

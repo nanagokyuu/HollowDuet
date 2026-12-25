@@ -12,7 +12,7 @@ internal sealed class LocalAtlasSkin {
         var animator = hero.GetComponent<tk2dSpriteAnimator>();
         TrackClip(animator?.GetClipByName("Idle"), "Knight.png");
         TrackClip(animator?.GetClipByName("Sprint"), "Sprint.png");
-        var spells = hero.transform.Find("Spells");
+        var spells = ((UnityEngine.Component)hero).transform.Find("Spells");
         TrackSprite(spells?.Find("Scr Heads"), "Wraiths.png");
         TrackSprite(spells?.Find("Scr Base"), "Wraiths.png");
         TrackSprite(spells?.Find("Scr Heads 2"), "VoidSpells.png");
