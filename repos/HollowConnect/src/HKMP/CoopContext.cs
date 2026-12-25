@@ -43,6 +43,7 @@ public static class CoopContext {
     public static Func<string, bool> FinishRadianceIntro;
     public static Func<UnityEngine.GameObject> ActiveLocalHero;
     public static Func<bool> IsHornetActive;
+    public static Func<int> HornetHealth;
     public static Func<bool> IsHornetDead;
     public static Func<UnityEngine.GameObject, bool> IsLocalHornetAttack;
     public static Func<UnityEngine.GameObject, bool> IsLocalHornetNailHit;

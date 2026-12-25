@@ -40,6 +40,7 @@ internal static class HollowConnectBridge {
 
         BindField<Func<GameObject?>>(coopContext, "ActiveLocalHero", GetActiveLocalHero);
         BindField<Func<bool>>(coopContext, "IsHornetActive", GetIsHornetActive);
+        BindField<Func<int>>(coopContext, "HornetHealth", () => Silksong::PlayerData.instance.health);
         BindField<Func<bool>>(coopContext, "IsHornetDead", GetIsHornetDead);
         BindField<Func<bool>>(coopContext, "IsHornetControlReady", GetIsHornetControlReady);
         BindField<Func<bool>>(coopContext, "IsHornetOnGround", GetIsHornetOnGround);

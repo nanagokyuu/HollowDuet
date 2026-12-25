@@ -77,7 +77,7 @@ public sealed partial class CoopRuntime {
         if (entity == null || !entity.IsControlled) return false;
         if (targetGo != entity.Object.Client && !EntityReferences.IsReplica(targetGo)) return false;
         var partKey = targetGo != entity.Object.Client ? EntityReferences.Capture(targetGo) : "";
-        if (partKey.Length > 128) partKey = "";
+        if (partKey.Length > 128 || (targetGo != entity.Object.Client && string.IsNullOrEmpty(partKey))) return false;
         var clampedDamage = Mathf.Clamp(damageDealt, 1, 1000);
         var clampedAttackType = attackType < 0 || attackType > 32 ? (int)AttackTypes.Nail : attackType;
         var safeDirection = float.IsNaN(direction) || float.IsInfinity(direction) ? 0f : direction;
@@ -148,11 +148,11 @@ public sealed partial class CoopRuntime {
         HealthManager hm = null;
         if (!string.IsNullOrEmpty(m.Key)) {
             var resolved = EntityReferences.Resolve(m.Key, false);
-            if (resolved != null && EntityReferences.Owner(resolved) == entity)
-                hm = resolved.GetComponent<HealthManager>();
-        }
-        if (hm == null) hm = entity.Object.Host.GetComponent<HealthManager>();
-        if (hm == null || hm.isDead) return;
+            // A despawned part must not turn into a hit against the boss root.
+            if (resolved == null || EntityReferences.Owner(resolved) != entity) return;
+            hm = resolved.GetComponent<HealthManager>();
+        } else hm = entity.Object.Host.GetComponent<HealthManager>();
+        if (hm == null || hm.isDead || !hm.gameObject.activeInHierarchy) return;
         var remoteSource = GetOrCreateRemoteHornetHitSource(m.Id);
         if (m.IsExtraDamage) {
             if (hm.IsInvincible && !hm.damageOverride) return;

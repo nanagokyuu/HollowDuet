@@ -35,6 +35,14 @@ public sealed partial class CoopRuntime {
         return new TeammateStatusRow(state.Name, white, blue, rtt, false, peer.Life is Life.Down or Life.Spectating, offline);
     }
 
+    // Report only the controlled character; the parked Knight keeps its own masks.
+    private ushort LocalStatusMasks(PlayerData pd) {
+        if (Down) return TeammateStatusData.Pack(0, 0);
+        if (CoopContext.IsHornetActive?.Invoke() == true && CoopContext.HornetHealth != null)
+            return TeammateStatusData.Pack(CoopContext.HornetHealth(), 0);
+        return TeammateStatusData.Pack(pd.health, pd.healthBlue);
+    }
+
     private void TickTeammateStatus() {
         var visible = CoopMod.Settings.TeammateStatus && Connected && !LinkedHealthRuleEnabled && Playable && !changingScene &&
             !GameManager.instance.isPaused && !Hkmp.Util.SceneUtil.IsNonGameplayScene(CoopContext.LocalScene);
@@ -47,7 +55,7 @@ public sealed partial class CoopRuntime {
         nextTeammateStatus = Time.unscaledTime + .1f;
         teammateRows.Clear();
         var pd = PlayerData.instance;
-        TeammateStatusData.Unpack(TeammateStatusData.Pack(pd.health, pd.healthBlue), out var localWhite, out var localBlue);
+        TeammateStatusData.Unpack(LocalStatusMasks(pd), out var localWhite, out var localBlue);
         var update = (api.NetClient as NetClient)?.UpdateManager;
         int? rtt = update?.ReceivedAgeMilliseconds >= 0 ? update.AverageRtt : (int?)null;
         teammateRows.Add(new TeammateStatusRow(localName, localWhite, localBlue, rtt, true, Down, false));

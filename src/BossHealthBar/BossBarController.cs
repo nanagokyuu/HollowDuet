@@ -209,10 +209,12 @@ internal sealed class BossBarController : MonoBehaviour
         var showHud = settings.Enabled && ShouldShowHud();
 
         scanTimer -= dt;
-        if (scanTimer <= 0f)
+        if (showHud && scanTimer <= 0f)
         {
-            scanTimer = 0.2f;
-            if (!IsSuppressedScene()) ScanBosses();
+            // Damage hooks discover new targets immediately. Avoid a global Unity
+            // object search five times a second once combat is underway.
+            ScanBosses();
+            scanTimer = tracked.Count == 0 ? 0.2f : 1f;
         }
 
         UpdateEntries(dt);

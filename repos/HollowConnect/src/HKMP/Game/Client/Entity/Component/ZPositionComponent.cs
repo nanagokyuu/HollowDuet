@@ -51,6 +51,8 @@ internal class ZPositionComponent : EntityComponent {
 
     /// <inheritdoc />
     public override void InitializeHost() {
+        // Publish the initial depth even if a sleeping knight never moves.
+        _lastZ = float.NaN;
     }
 
     /// <inheritdoc />
@@ -61,11 +63,15 @@ internal class ZPositionComponent : EntityComponent {
         
         var newZ = data.Packet.ReadFloat();
         
+        if (float.IsNaN(newZ) || float.IsInfinity(newZ)) return;
         SetZ(GameObject.Host);
         SetZ(GameObject.Client);
 
         void SetZ(GameObject gameObject) {
             if (gameObject == null) return;
+            // A stale interpolation sample would undo this change in LateUpdate.
+            if (gameObject.transform.position.z == newZ) return;
+            gameObject.GetComponent<Hkmp.Fsm.PositionInterpolation>()?.Flush();
             var position = gameObject.transform.position;
             gameObject.transform.position = new Vector3(
                 position.x,

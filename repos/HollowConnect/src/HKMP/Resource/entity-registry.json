@@ -636,7 +636,7 @@
         "type": "WatcherKnight",
         "fsm_name": "Black Knight",
         "components": [
-            "Music"
+            "ZPosition", "Music"
         ]
     },
     {
