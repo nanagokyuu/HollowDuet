@@ -104,9 +104,16 @@ internal sealed class RemoteEffects {
     }
 
     // Keeps what draws and animates by itself; removes colliders, damage, FSMs and everything else gameplay.
-    private static void StripToVisuals(GameObject clone) {
+    internal static void StripToVisuals(GameObject clone) {
         foreach (var animator in clone.GetComponentsInChildren<UnityEngine.Animator>(true))
             animator.fireEvents = false; // their receivers are stripped
+        foreach (var ps in clone.GetComponentsInChildren<ParticleSystem>(true)) {
+            var main = ps.main;
+            if (main.stopAction == ParticleSystemStopAction.Destroy)
+                main.stopAction = ParticleSystemStopAction.None;
+        }
+        foreach (var tr in clone.GetComponentsInChildren<TrailRenderer>(true))
+            tr.autodestruct = false;
         // As without an imbuement: stripped, these would leave the element variants in the prefab's state.
         foreach (var imbuement in clone.GetComponentsInChildren<Silksong::HeroNailImbuementEffect>(true))
         foreach (var variant in imbuement.activateObjects)

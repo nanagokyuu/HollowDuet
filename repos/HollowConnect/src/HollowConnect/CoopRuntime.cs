@@ -895,10 +895,11 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         var location = Vector3.zero;
         var hasMap = Playable && !changingScene && !Returning && !BenchwarpStarting && map.TryLocation(out location);
         var pd = PlayerData.instance;
+        ReadLocalStatusHealth(pd, out var statusWhite, out var statusBlue);
         var message = new Message { Kind = Kind.Presence, Serial = ++sequence, Scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name,
             Aux = (InBossEncounter() ? 1u : 0u) | (LinkedHealthRuleEnabled ? (uint)LocalLinkedRest() << 1 : 0u),
             LinkedRestEpoch = linkedRestEpoch,
-            Target = LinkedHealthRuleEnabled ? (ushort)0 : TeammateStatusData.Pack(pd.health, pd.healthBlue),
+            Target = LinkedHealthRuleEnabled ? (ushort)0 : TeammateStatusData.Pack(statusWhite, statusBlue),
             X = pos.x, Y = pos.y, HasMap = hasMap, MapX = hasMap ? location.x : 0, MapY = hasMap ? location.y : 0,
             IsReady = CanStartWarp, Key = pd.GetString("respawnScene") ?? "",
             Name = pd.GetString("respawnMarkerName") ?? "", Value = pd.GetInt("respawnType") };

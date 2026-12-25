@@ -35,6 +35,13 @@ public sealed partial class CoopRuntime {
         return new TeammateStatusRow(state.Name, white, blue, rtt, false, peer.Life is Life.Down or Life.Spectating, offline);
     }
 
+    private static void ReadLocalStatusHealth(PlayerData pd, out int white, out int blue) {
+        var hornetWhite = CoopContext.ActiveLocalHeroHealth?.Invoke() ?? -1;
+        var hornetBlue = CoopContext.ActiveLocalHeroHealthBlue?.Invoke() ?? -1;
+        white = hornetWhite >= 0 ? hornetWhite : pd.health;
+        blue = hornetBlue >= 0 ? hornetBlue : pd.healthBlue;
+    }
+
     private void TickTeammateStatus() {
         var visible = CoopMod.Settings.TeammateStatus && Connected && !LinkedHealthRuleEnabled && Playable && !changingScene &&
             !GameManager.instance.isPaused && !Hkmp.Util.SceneUtil.IsNonGameplayScene(CoopContext.LocalScene);
@@ -47,7 +54,8 @@ public sealed partial class CoopRuntime {
         nextTeammateStatus = Time.unscaledTime + .1f;
         teammateRows.Clear();
         var pd = PlayerData.instance;
-        TeammateStatusData.Unpack(TeammateStatusData.Pack(pd.health, pd.healthBlue), out var localWhite, out var localBlue);
+        ReadLocalStatusHealth(pd, out var statusWhite, out var statusBlue);
+        TeammateStatusData.Unpack(TeammateStatusData.Pack(statusWhite, statusBlue), out var localWhite, out var localBlue);
         var update = (api.NetClient as NetClient)?.UpdateManager;
         int? rtt = update?.ReceivedAgeMilliseconds >= 0 ? update.AverageRtt : (int?)null;
         teammateRows.Add(new TeammateStatusRow(localName, localWhite, localBlue, rtt, true, Down, false));

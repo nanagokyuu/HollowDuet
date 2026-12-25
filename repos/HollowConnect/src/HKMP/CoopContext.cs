@@ -59,6 +59,8 @@ public static class CoopContext {
     public static Func<bool> IsCoopHeroSwitchBlocked;
     public static Func<UnityEngine.GameObject, int, bool> TryApplyLocalExtraDamage;
     public static Func<UnityEngine.Vector3?> ActiveLocalHeroGroundPosition;
+    public static Func<int> ActiveLocalHeroHealth;
+    public static Func<int> ActiveLocalHeroHealthBlue;
     public static void EnterScene(string scene) {
         LocalScene = scene;
         unchecked { LocalVisit++; }
