@@ -138,6 +138,43 @@ public sealed partial class CoopRuntime {
         return true;
     }
 
+    internal static bool CanAcceptRemoteEntityHit(
+        bool hasOwnColliders,
+        bool hasEnabledOwnCollider,
+        bool hasEnabledEnemyChildCollider
+    ) => !hasOwnColliders || hasEnabledOwnCollider || hasEnabledEnemyChildCollider;
+
+    private static bool CanAcceptRemoteEntityHit(HealthManager hm) {
+        var go = hm.gameObject;
+        var ownColliders = go.GetComponents<Collider2D>();
+        if (ownColliders.Length == 0) {
+            return CanAcceptRemoteEntityHit(false, false, false);
+        }
+
+        for (var i = 0; i < ownColliders.Length; i++) {
+            var collider = ownColliders[i];
+            if (collider != null && collider.enabled) {
+                return CanAcceptRemoteEntityHit(true, true, false);
+            }
+        }
+
+        // All colliders directly on hm.gameObject are disabled (e.g. Sly Stun Leave/Grabbing,
+        // boss vanish/burrow). Still allow hits if an active child hurtbox collider on the
+        // Enemies layer delegates directly to this HealthManager (no intervening HealthManager).
+        const int enemiesLayer = (int)GlobalEnums.PhysLayers.ENEMIES;
+        var childColliders = go.GetComponentsInChildren<Collider2D>(false);
+        for (var i = 0; i < childColliders.Length; i++) {
+            var collider = childColliders[i];
+            if (collider == null || !collider.enabled || collider.gameObject == go) continue;
+            if (collider.gameObject.layer != enemiesLayer) continue;
+            if (collider.GetComponentInParent<HealthManager>() == hm) {
+                return CanAcceptRemoteEntityHit(true, false, true);
+            }
+        }
+
+        return CanAcceptRemoteEntityHit(true, false, false);
+    }
+
     private void ReceiveRemoteEntityHit(Message m) {
         if (!Connected || Resetting || CoopContext.Resetting || m.Id == LocalId ||
             m.Scene != CoopContext.LocalScene || m.Value <= 0)
@@ -166,6 +203,7 @@ public sealed partial class CoopRuntime {
             }
             return;
         }
+        if (!CanAcceptRemoteEntityHit(hm)) return;
         var hit = new HitInstance {
             Source = remoteSource,
             DamageDealt = m.Value,

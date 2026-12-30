@@ -105,6 +105,7 @@ internal static class Program {
         RescueAnchorTests.Register(Test);
         UdpSendContentionTests.Register(Test);
         HornetCoopTests.Register(Test);
+        SlyStunSafeguardTests.Register(Test);
         foreach (var interval in new[] { .017f, .05f, .1f }) Test("player position history smooths jittered cadence " + interval, () => {
             var h = new Hkmp.Fsm.PositionHistory(); h.Add(UnityEngine.Vector3.zero, 0);
             var jitter = new[] { .75f, 1.25f, 1f, .9f, 1.1f };

@@ -1961,8 +1961,16 @@ internal static class EntityFsmActions {
     
     #region SendEventByName
 
+    private static bool IsOwnerOnlyEventTarget(FsmEventTarget eventTarget, HutongGames.PlayMaker.Fsm fsm) {
+        var owner = fsm?.GameObject;
+        var explicitIsOwner = owner != null && eventTarget?.gameObject?.GameObject?.Value == owner;
+        var resolvedIsOwner = owner != null && eventTarget?.gameObject != null &&
+            fsm.GetOwnerDefaultTarget(eventTarget.gameObject) == owner;
+        return SendEventTargetPolicy.TargetsOwnGameObjectOnly(eventTarget, explicitIsOwner, resolvedIsOwner);
+    }
+
     private static bool GetNetworkDataFromAction(EntityNetworkData data, SendEventByName action) {
-        if (action.eventTarget.gameObject.GameObject.Value == action.Fsm.GameObject.gameObject) {
+        if (IsOwnerOnlyEventTarget(action.eventTarget, action.Fsm)) {
             return false;
         }
 
@@ -1978,7 +1986,7 @@ internal static class EntityFsmActions {
     #region SendEventByNameV2
 
     private static bool GetNetworkDataFromAction(EntityNetworkData data, SendEventByNameV2 action) {
-        if (action.eventTarget.gameObject.GameObject.Value == action.Fsm.GameObject.gameObject) {
+        if (IsOwnerOnlyEventTarget(action.eventTarget, action.Fsm)) {
             return false;
         }
 
@@ -3329,5 +3337,25 @@ internal static class EntityFsmActions {
                     MonoBehaviourUtil.Instance.StopCoroutine(Coroutine);
             }, ExitAction);
         }
+    }
+}
+
+internal static class SendEventTargetPolicy {
+    internal static bool TargetsOwnGameObjectOnly(
+        FsmEventTarget eventTarget,
+        bool explicitGameObjectIsOwner,
+        bool resolvedTargetIsOwner
+    ) {
+        if (eventTarget == null) return true;
+        if (eventTarget.target == FsmEventTarget.EventTarget.Self) return true;
+        if (explicitGameObjectIsOwner) return true;
+        if ((eventTarget.target == FsmEventTarget.EventTarget.GameObject ||
+             eventTarget.target == FsmEventTarget.EventTarget.GameObjectFSM) &&
+            (eventTarget.sendToChildren == null || !eventTarget.sendToChildren.Value) &&
+            resolvedTargetIsOwner) {
+            return true;
+        }
+
+        return false;
     }
 }

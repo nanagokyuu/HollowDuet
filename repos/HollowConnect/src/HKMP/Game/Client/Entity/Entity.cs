@@ -323,6 +323,9 @@ internal class Entity {
         foreach (var fsm in _fsms.Host) {
             ProcessHostFsm(fsm);
         }
+        // Repair after LocalBattleSignals/ProcessHostFsm so vanilla BoolVariables
+        // layout stays wire-compatible with peers while Control events reach Stun Control.
+        SlyStunSafeguard.Repair(Type, _fsms.Host);
         BossGateCompletion.Track(Id, Type, Object.Host.scene, _fsms.Host);
 
         // Remove all components that (re-)activate FSMs
@@ -524,6 +527,7 @@ internal class Entity {
 
     private void OnHostStateChanged(FsmState state) {
         if (destroyed || _isControlled || !_isSceneHostDetermined) return;
+        SlyStunSafeguard.StateEntered(this, state, _fsms.Host);
         BossTargeting.StateEntered(this, state);
         RoarLock?.StateEntered(state);
         introCamera?.StateEntered(state);
