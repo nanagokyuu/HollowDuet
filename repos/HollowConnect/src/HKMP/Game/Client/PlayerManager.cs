@@ -737,8 +737,9 @@ internal class PlayerManager {
             var name = pair.Value.FindGameObjectInChildren(UsernameObjectName)?.GetComponent<TextMeshPro>();
             if (name != null) ChangeNameColor(name, GetPlayerTeam(pair.Key), pair.Key);
         }
-        var ownName = HeroController.instance == null ? null :
-            HeroController.instance.gameObject.FindGameObjectInChildren(UsernameObjectName)?.GetComponent<TextMeshPro>();
+        var hero = HeroController.UnsafeInstance;
+        var ownName = hero == null ? null :
+            hero.gameObject.FindGameObjectInChildren(UsernameObjectName)?.GetComponent<TextMeshPro>();
         if (ownName != null) ChangeNameColor(ownName, LocalPlayerTeam);
     }
 
@@ -776,8 +777,9 @@ internal class PlayerManager {
     /// Remove the name from the local player.
     /// </summary>
     private void RemoveNameFromLocalPlayer() {
-        if (HeroController.instance) {
-            RemoveNameFromPlayer(HeroController.instance.gameObject);
+        var hero = HeroController.UnsafeInstance;
+        if (hero != null) {
+            RemoveNameFromPlayer(hero.gameObject);
         }
     }
 

@@ -85,7 +85,8 @@ internal static class BossTargeting {
 
     internal static bool IsLocalHero(GameObject go) {
         if (go == null) return false;
-        if (HeroController.instance != null && go == HeroController.instance.gameObject) return true;
+        var hero = HeroController.UnsafeInstance;
+        if (hero != null && go == hero.gameObject) return true;
         var active = CoopContext.ActiveLocalHero?.Invoke();
         return active != null && go == active;
     }

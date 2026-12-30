@@ -156,14 +156,19 @@ internal sealed class PresentationOrder {
 // Shared per client, never per entity: an arena with many animators must obey
 // the same aggregate budget. A large indivisible snapshot borrows one slot.
 internal sealed class PresentationBudget {
-    internal const float BytesPerSecond=32768, Burst=8192;
+    internal const float BytesPerSecond=32768, Burst=8192, PeriodicReserve=Burst*.5f;
     private float tokens=Burst, last;
-    internal bool Spend(float now,int bytes) {
+    internal bool Spend(float now,int bytes)=>Spend(now,bytes,false);
+    internal bool Spend(float now,int bytes,bool periodic) {
         tokens=System.Math.Min(Burst,tokens+System.Math.Max(0,now-last)*BytesPerSecond);last=now;
         // Include entity ID, scene/visit/epoch, component framing and carrier
         // overhead. Counting tiny payloads alone understates their wire cost.
         if(bytes<0||bytes>PresentationState.MaxBytes)return false;
         var cost=bytes+96;
+        // Keep burst headroom reserved for initial spawns and real visual
+        // transitions so periodic heartbeats cannot starve short-lived hazards
+        // (e.g. Nightmare King Grimm flame trails and fireballs).
+        if(periodic&&tokens<System.Math.Min(cost+PeriodicReserve,Burst))return false;
         if(tokens<System.Math.Min(cost,Burst))return false;
         tokens-=cost;return true;
     }

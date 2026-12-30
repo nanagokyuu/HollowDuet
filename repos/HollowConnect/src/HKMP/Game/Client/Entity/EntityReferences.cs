@@ -106,7 +106,12 @@ internal static class EntityReferences {
     }
     internal static GameObject Resolve(string key, bool client) {
         if (string.IsNullOrEmpty(key)) return null;
-        if (key == "hero") return CoopContext.ActiveLocalHero?.Invoke() ?? HeroController.instance?.gameObject;
+        if (key == "hero") {
+            var active = CoopContext.ActiveLocalHero?.Invoke();
+            if (active != null) return active;
+            var hero = HeroController.UnsafeInstance;
+            return hero != null ? hero.gameObject : null;
+        }
         if (key.StartsWith("e:")) {
             var slash = key.IndexOf('/');
             if (!ulong.TryParse(slash < 0 ? key.Substring(2) : key.Substring(2, slash - 2), out var id) || Entities == null || !Entities.TryGetValue(id, out var e)) return null;

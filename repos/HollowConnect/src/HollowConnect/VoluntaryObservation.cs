@@ -225,8 +225,9 @@ public sealed partial class CoopRuntime {
             if (observationReturn != null) StopCoroutine(observationReturn);
             observationReturn = null; StopObservation(); return;
         }
-        if (HeroController.instance == null) return;
-        observationRenderers.Hide(HeroController.instance.gameObject);
+        var hero = HeroController.UnsafeInstance;
+        if (hero == null) return;
+        observationRenderers.Hide(hero.gameObject);
         CoopContext.SetLocalHeroHidden?.Invoke(true);
         if (ObservationReturning || Resetting) return;
         if (!Connected) { observationOffline = true; RequestObservationReturn(); return; }
@@ -259,7 +260,8 @@ public sealed partial class CoopRuntime {
     }
     private bool NonCombatAttack(GameObject source) {
         if (source == null) return false;
-        if (Observing && HeroController.instance != null && source.transform.IsChildOf(((UnityEngine.Component)HeroController.instance).transform)) return true;
+        var hero = HeroController.UnsafeInstance;
+        if (Observing && hero != null && source.transform.IsChildOf(((UnityEngine.Component)hero).transform)) return true;
         var owner = AttackSourcePlayer(source);
         if (owner >= 0 && owner != LocalId) return Peers.TryGetValue((ushort)owner, out var peer) && Party.Observer(peer.Life);
         return Observing && (owner == LocalId || source.GetComponent<DamageEnemies>() != null || source.GetComponent<DamageEffectTicker>() != null);

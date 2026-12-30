@@ -98,8 +98,9 @@ internal sealed class ProgressPickupService : IDisposable {
         hooks.Add(new Hook(typeof(T).GetMethod(method, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),
             (Action<Action<T>, T>)((orig, component) => {
                 var field = key(component);
+                var hero = HeroController.UnsafeInstance;
                 if (!ProgressCatalog.IsPickup(field) || CoopMod.Statistics.NativePickups == null ||
-                    HeroController.instance != null && component.transform.IsChildOf(((UnityEngine.Component)HeroController.instance).transform) ||
+                    hero != null && component.transform.IsChildOf(((UnityEngine.Component)hero).transform) ||
                     !component.GetComponents<PlayMakerFSM>().Any(f => Keys(f.Fsm).Contains(field)) && !PickupScenery(component.gameObject, field)) { orig(component); return; }
                 var before = readKey; readKey = field;
                 try { orig(component); } finally { readKey = before; }
@@ -119,9 +120,10 @@ internal sealed class ProgressPickupService : IDisposable {
     private static int Native(string key) => CoopMod.Statistics.NativePickups != null &&
         CoopMod.Statistics.NativePickups.TryGetValue(key, out var value) ? value : 0;
     private bool CanAdapt(Fsm fsm, string key) {
+        var hero = HeroController.UnsafeInstance;
         if (!ProgressCatalog.IsPickup(key) || PlayerData.instance == null || CoopMod.Statistics.NativePickups == null ||
             fsm?.GameObject == null || !fsm.GameObject.scene.IsValid() ||
-            HeroController.instance != null && fsm.GameObject.transform.IsChildOf(((UnityEngine.Component)HeroController.instance).transform)) return false;
+            hero != null && fsm.GameObject.transform.IsChildOf(((UnityEngine.Component)hero).transform)) return false;
         return Keys(fsm).Contains(key);
     }
     private HashSet<string> Keys(Fsm fsm) {

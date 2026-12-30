@@ -50,6 +50,49 @@ internal static class PresentationTests {
             Check(sent<=PresentationBudget.Burst+PresentationBudget.BytesPerSecond*2);
             budget=new PresentationBudget();Check(budget.Spend(0,16000));Check(!budget.Spend(.01f,100));Check(budget.Spend(.5f,100));Check(!budget.Spend(1,PresentationState.MaxBytes+1));
         });
+        test("presentation periodic heartbeats preserve burst headroom for new hazard transitions",()=>{
+            var budget=new PresentationBudget();
+            // Periodic heartbeats can use the upper half of Burst but must stop before exhausting the reserve.
+            var periodicSent=0;
+            while(budget.Spend(0,500,periodic:true))periodicSent++;
+            Check(periodicSent>0&&periodicSent<10,"periodic heartbeats should stop at the reserve floor");
+            Check(!budget.Spend(0,500,periodic:true),"periodic heartbeat must not consume reserved headroom");
+            // Immediate/initial transitions can still spend from the reserved headroom.
+            var urgentSent=0;
+            while(budget.Spend(0,500,periodic:false))urgentSent++;
+            Check(urgentSent>=6,"initial hazard snapshots must still fit in reserved burst");
+            // Oversized periodic snapshots (> Burst - PeriodicReserve) still pass once the bucket refills to Burst.
+            var largeBudget=new PresentationBudget();
+            Check(largeBudget.Spend(0,5000,periodic:true),"oversized periodic heartbeat should pass on a full bucket");
+            Check(!largeBudget.Spend(0,5000,periodic:true),"back-to-back oversized periodic heartbeat must wait");
+        });
+        test("combat vector and collider readers recover stream alignment on invalid numbers",()=>{
+            foreach(var bad in new[]{float.NaN,float.PositiveInfinity,float.NegativeInfinity,100001f,-100001f}) {
+                for(var slot=0;slot<3;slot++) {
+                    var p=new Packet();
+                    for(var i=0;i<3;i++)p.Write(i==slot?bad:(float)(i+1));
+                    p.Write(4f);p.Write(5f);p.Write(6f);
+                    var r=new Packet(p.ToArray());
+                    Check(!CombatStateComponent.TryReadVector(r,out _),"bad vector accepted");
+                    Check(CombatStateComponent.TryReadVector(r,out var next)&&next.x==4f&&next.y==5f&&next.z==6f,"stream misaligned after bad vector");
+                }
+                for(var slot=0;slot<2;slot++) {
+                    var p=new Packet();
+                    p.Write(slot==0?bad:1f);p.Write(slot==1?bad:2f);p.Write(7f);p.Write(8f);
+                    var r=new Packet(p.ToArray());
+                    Check(!CombatStateComponent.TryReadVector2(r,out _),"bad vector2 accepted");
+                    Check(CombatStateComponent.TryReadVector2(r,out var next)&&next.x==7f&&next.y==8f,"stream misaligned after bad vector2");
+                }
+            }
+            var wrapped=CombatStateComponent.NormalizeAngle(100090f);
+            Check(wrapped>=0f&&wrapped<360f&&Math.Abs(wrapped-100090f%360f)<.01f,"positive angle wrap failed");
+            var negWrapped=CombatStateComponent.NormalizeAngle(-100090f);
+            Check(negWrapped>=0f&&negWrapped<360f,"negative angle wrap failed");
+            Check(float.IsNaN(CombatStateComponent.NormalizeAngle(float.NaN)),"NaN should remain NaN");
+            Check(!Hkmp.Fsm.PositionInterpolation.IsFinite(new UnityEngine.Vector3(float.NaN,0,0)));
+            Check(!Hkmp.Fsm.PositionInterpolation.IsFinite(new UnityEngine.Vector3(0,float.PositiveInfinity,0)));
+            Check(Hkmp.Fsm.PositionInterpolation.IsFinite(new UnityEngine.Vector3(1,-2,3)));
+        });
         test("presentation malformed duplicate path nan and root pose rejected",()=>{
             var s=State();s.Nodes.Add(s.Nodes[1]);Rejected(s);s=State();s.Nodes[0].OwnPose=true;Rejected(s);
             s=State();s.Nodes[0].Sprites[0].Time=float.NaN;Rejected(s);s=State();s.Nodes[1].Particles[0]=4;Rejected(s);

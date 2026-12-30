@@ -61,14 +61,17 @@ internal sealed class CombatStateComponent : EntityComponent {
     private Node[] nodes;
     private Packet previous;
     private EntityNetworkData sample;
+    private readonly HashSet<string> reportedInvalidPaths=new(StringComparer.Ordinal);
     private float next,rebuild;
     private readonly Dictionary<string,Node> lookup=new();
     private readonly ulong id;
     private readonly FinalBossCorpseContinuation finalCorpse;
+    private readonly System.Action onChildActivated;
     internal CombatStateComponent(NetClient c,ulong id,HostClientPair<GameObject> objects,
-        FinalBossCorpseContinuation finalCorpse = null):base(c,id,objects) {
+        FinalBossCorpseContinuation finalCorpse = null, System.Action onChildActivated = null):base(c,id,objects) {
         this.id=id;MonoBehaviourUtil.Instance.OnUpdateEvent+=Tick;
         this.finalCorpse=finalCorpse;
+        this.onChildActivated=onChildActivated;
     }
     private void Build() {
         if(GameObject.Host==null||GameObject.Client==null)return;
@@ -143,11 +146,31 @@ internal sealed class CombatStateComponent : EntityComponent {
             target.gameObject.SetActive(source.gameObject.activeSelf);
         }
     }
+    internal static bool IsValidNumber(float f,float limit=100000) =>
+        !float.IsNaN(f)&&!float.IsInfinity(f)&&System.Math.Abs(f)<=limit;
+    internal static float NormalizeAngle(float f) =>
+        float.IsNaN(f)||float.IsInfinity(f)?f:((f%360f)+360f)%360f;
+    internal static Vector3 NormalizeRotation(Vector3 v) =>
+        new(NormalizeAngle(v.x),NormalizeAngle(v.y),NormalizeAngle(v.z));
     private static float ReadFloat(Packet p,float limit=100000) {
-        var f=p.ReadFloat();if(float.IsNaN(f)||float.IsInfinity(f)||System.Math.Abs(f)>limit)throw new FormatException("Invalid combat number");return f;
+        var f=p.ReadFloat();if(!IsValidNumber(f,limit))throw new FormatException("Invalid combat number");return f;
     }
     private static void WriteVector(Packet p,Vector3 v){p.Write(v.x);p.Write(v.y);p.Write(v.z);}
-    private static Vector3 ReadVector(Packet p)=>new(ReadFloat(p),ReadFloat(p),ReadFloat(p));
+    // Consume all components even if one is invalid. A bad child pose or
+    // collider must not discard the remaining hitboxes or components.
+    internal static bool TryReadVector(Packet p, out Vector3 value) {
+        value = new Vector3(p.ReadFloat(), p.ReadFloat(), p.ReadFloat());
+        return IsValidNumber(value.x) && IsValidNumber(value.y) && IsValidNumber(value.z);
+    }
+    internal static bool TryReadVector2(Packet p, out Vector2 value) {
+        value = new Vector2(p.ReadFloat(), p.ReadFloat());
+        return IsValidNumber(value.x) && IsValidNumber(value.y);
+    }
+    private void ReportInvalid(string path, string kind, Vector3 a, Vector3 b, Vector3 c) {
+        var key = kind + ":" + path;
+        if (reportedInvalidPaths.Count >= 16 || !reportedInvalidPaths.Add(key)) return;
+        Hkmp.Logging.Logger.Warn($"Invalid combat {kind}: scene={UnityEngine.SceneManagement.SceneManager.GetActiveScene().name}, entity={id}, path={path}, a={a}, b={b}, c={c}");
+    }
     private static void WriteColor(Packet p,Color c){p.Write(c.r);p.Write(c.g);p.Write(c.b);p.Write(c.a);}
     private static Color ReadColor(Packet p)=>new(ReadFloat(p,100),ReadFloat(p,100),ReadFloat(p,100),ReadFloat(p,100));
     private static byte Count<T>(T[] values)=>(byte)System.Math.Min(values.Length,16);
@@ -162,8 +185,8 @@ internal sealed class CombatStateComponent : EntityComponent {
             // An independently registered child is the root of this component,
             // and can detach from its registration parent during native play.
             p.Write(EntityReferences.Capture(t.parent==null?null:t.parent.gameObject));
-            if(n.Path.Length!=0){WriteVector(p,t.localPosition);WriteVector(p,t.localEulerAngles);WriteVector(p,t.localScale);}
-            else WriteVector(p,t.eulerAngles);
+            if(n.Path.Length!=0){WriteVector(p,t.localPosition);WriteVector(p,NormalizeRotation(t.localEulerAngles));WriteVector(p,t.localScale);}
+            else WriteVector(p,NormalizeRotation(t.eulerAngles));
             p.Write(Count(h.Colliders));for(var k=0;k<Count(h.Colliders);k++){
                 var c=h.Colliders[k];p.Write(c!=null&&c.enabled);p.Write(c!=null&&c.isTrigger);
                 var offset=c==null?Vector2.zero:c.offset;p.Write(offset.x);p.Write(offset.y);
@@ -187,7 +210,7 @@ internal sealed class CombatStateComponent : EntityComponent {
     public override void Update(EntityNetworkData data,bool snapshot) {
         if(!IsControlled)return;if(nodes==null||Time.unscaledTime>=rebuild)Build();
         var p=CombatStatePayload.Decode(data.Packet,out var count);if(count>256)throw new FormatException("Too many combat nodes");
-        var observeSeed=false;var seedPath="";var seedActive=false;var seedParent="";
+        var observeSeed=false;var seedPath="";var seedActive=false;var seedParent="";var childActivated=false;
         for(var i=0;i<count;i++){
             var path=p.ReadString();if(path.Length>2048)throw new FormatException("Invalid combat path");lookup.TryGetValue(path,out var n);
             if(n==null){var target=EntityReferences.Resolve("e:"+id+"/"+path,true);if(target!=null){n=new Node{Path=path,Client=new Parts(target.transform)};lookup[path]=n;}}
@@ -196,7 +219,13 @@ internal sealed class CombatStateComponent : EntityComponent {
             var active=p.ReadBool();var layer=p.ReadByte();if(layer>31)throw new FormatException("Invalid combat layer");
             var parentKey=p.ReadString();if(parentKey.Length>2048)throw new FormatException("Invalid combat parent");
             if(finalCorpse!=null&&path==finalCorpse.Path&&active&&parentKey.Length==0){observeSeed=true;seedPath=path;seedActive=active;seedParent=parentKey;}
-            var pos=Vector3.zero;var rot=Vector3.zero;var scale=Vector3.one;if(path.Length!=0){pos=ReadVector(p);rot=ReadVector(p);scale=ReadVector(p);}else rot=ReadVector(p);
+            var pos=Vector3.zero;var scale=Vector3.one;
+            var validPosition=path.Length==0 || TryReadVector(p,out pos);
+            var validRotation=TryReadVector(p,out var rot);
+            var validScale=path.Length==0 || TryReadVector(p,out scale);
+            if(!(validPosition && validRotation && validScale)) {
+                ReportInvalid(path, "pose", pos, rot, scale);
+            }
             // Dormant native children must remain under the disabled native
             // root until takeover. Detaching and activating both copies creates
             // duplicate terrain colliders and native attack controllers.
@@ -209,26 +238,40 @@ internal sealed class CombatStateComponent : EntityComponent {
             void ApplyTransform(Parts b){
                 if(b?.Transform==null)return;
                 b.Transform.gameObject.layer=layer;
-                if(path.Length==0 && ReferenceEquals(b,n?.Host)){b.Transform.eulerAngles=rot;return;}
+                if(path.Length==0 && ReferenceEquals(b,n?.Host)){if(validRotation)b.Transform.eulerAngles=rot;return;}
                 var parent=EntityReferences.Resolve(parentKey,true);
                 if(parentKey.Length!=0&&parent==null)return;
                 if(parent!=null&&(parent.transform==b.Transform||parent.transform.IsChildOf(b.Transform)))return;
                 if(path.Length==0){
                     var rootParent=parent==null?null:parent.transform;
                     if(b.Transform.parent!=rootParent){b.Transform.GetComponent<PositionInterpolation>()?.Flush();b.Transform.SetParent(rootParent,true);}
-                    b.Transform.eulerAngles=rot;return;
+                    if(validRotation)b.Transform.eulerAngles=rot;return;
                 }
                 var targetParent=parent==null?null:parent.transform;
                 var reparented=b.Transform.parent!=targetParent;
                 if(reparented){b.Motion?.Flush();b.Transform.SetParent(targetParent,false);}
                 b.Motion??=b.Transform.GetComponent<PositionInterpolation>()??b.Transform.gameObject.AddComponent<PositionInterpolation>();
-                b.Motion.Smooth=true;b.Motion.SetNewPosition(pos,snapshot||reparented||!active);
-                b.Transform.localEulerAngles=rot;b.Transform.localScale=scale;
+                if(validPosition){b.Motion.Smooth=true;b.Motion.SetNewPosition(pos,snapshot||reparented||!active);}
+                else if(PositionInterpolation.IsFinite(pos)){
+                    var clamped=new Vector3(Mathf.Clamp(pos.x,-100000f,100000f),Mathf.Clamp(pos.y,-100000f,100000f),Mathf.Clamp(pos.z,-100000f,100000f));
+                    b.Motion.Smooth=true;b.Motion.SetNewPosition(clamped,snapshot||reparented||!active);
+                }
+                if(validRotation)b.Transform.localEulerAngles=rot;
+                if(validScale)b.Transform.localScale=scale;
+                var wasActive=b.Transform.gameObject.activeSelf;
                 b.Transform.gameObject.SetActive(active);
+                if(active&&!wasActive&&ReferenceEquals(b,n?.Client))childActivated=true;
             }
             var cs=ReadCount(p);for(var k=0;k<cs;k++){
-                var enabled=p.ReadBool();var trigger=p.ReadBool();var offset=new Vector2(ReadFloat(p),ReadFloat(p));var kind=p.ReadByte();var size=new Vector2(ReadFloat(p),ReadFloat(p));
-                if(kind>3||size.x<0||size.y<0)throw new FormatException("Invalid collider geometry");
+                var enabled=p.ReadBool();var trigger=p.ReadBool();
+                var validOffset=TryReadVector2(p,out var offset);
+                var kind=p.ReadByte();
+                var validSize=TryReadVector2(p,out var size);
+                if(kind>3)throw new FormatException("Invalid collider geometry");
+                if(!validOffset||!validSize||size.x<0||size.y<0){
+                    ReportInvalid(path,"collider",new Vector3(offset.x,offset.y,0),Vector3.zero,new Vector3(size.x,size.y,kind));
+                    continue;
+                }
                 if(!personal){ApplyCollider(n?.Host);ApplyCollider(n?.Client);}
                 void ApplyCollider(Parts b){if(b==null||k>=b.Colliders.Length||b.Colliders[k]==null)return;var c=b.Colliders[k];c.enabled=enabled;c.isTrigger=trigger;c.offset=offset;if(kind==1&&c is BoxCollider2D box)box.size=size;else if(kind==2&&c is CircleCollider2D cir)cir.radius=size.x;else if(kind==3&&c is CapsuleCollider2D cap)cap.size=size;}
             }
@@ -270,9 +313,12 @@ internal sealed class CombatStateComponent : EntityComponent {
             }
             var ps=ReadCount(p);for(var k=0;k<ps;k++){
                 var playing=p.ReadBool();var emitting=p.ReadBool();if(n?.Client==null||k>=n.Client.Particles.Length||n.Client.Particles[k]==null)continue;
-                if(personal)continue;var part=n.Client.Particles[k];if(playing&&!part.isPlaying)part.Play(false);else if(!playing&&part.isPlaying)part.Stop(false,ParticleSystemStopBehavior.StopEmittingAndClear);else if(!emitting&&part.isEmitting)part.Stop(false,ParticleSystemStopBehavior.StopEmitting);
+                if(personal)continue;var part=n.Client.Particles[k];
+                if(emitting){var emission=part.emission;if(!emission.enabled)emission.enabled=true;}
+                if(playing&&!part.isPlaying)part.Play(false);else if(!playing&&part.isPlaying)part.Stop(false,ParticleSystemStopBehavior.StopEmittingAndClear);else if(!emitting&&part.isEmitting)part.Stop(false,ParticleSystemStopBehavior.StopEmitting);
             }
         }
+        if(childActivated)onChildActivated?.Invoke();
         // Let the complete seed packet establish the corpse pose and child
         // presentation before enabling the native local Corpse FSM.
         if(observeSeed)finalCorpse.ObserveSeed(seedPath,seedActive,seedParent);

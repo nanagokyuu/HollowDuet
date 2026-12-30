@@ -557,7 +557,7 @@ internal abstract class ServerManager : IServerManager {
 
                 var entityData = keyDataPair.Value;
                 if (entityData.Spawned) {
-                    Logger.Info(
+                    Logger.Debug(
                         $"Sending that entity '{entityKey.EntityId}' has spawned in the scene to '{playerData.Id}'");
 
                     var entitySpawn = new EntitySpawn {
@@ -571,7 +571,7 @@ internal abstract class ServerManager : IServerManager {
                     entitySpawnList.Add(entitySpawn);
                 }
 
-                Logger.Info($"Sending that entity '{entityKey.EntityId}' is already in scene to '{playerData.Id}'");
+                Logger.Debug($"Sending that entity '{entityKey.EntityId}' is already in scene to '{playerData.Id}'");
 
                 var entityUpdate = new EntityUpdate {
                     SceneName = playerData.CurrentScene, Visit = playerData.SceneVisit, Epoch = CoopContext.Epoch,
@@ -657,7 +657,7 @@ internal abstract class ServerManager : IServerManager {
 
                 var entityData = keyDataPair.Value;
                 if (entityData.Spawned) {
-                    Logger.Info(
+                    Logger.Debug(
                         $"Sending that entity '{entityKey.EntityId}' has spawned in the scene to '{playerData.Id}'");
 
                     var entitySpawn = new EntitySpawn {
@@ -671,7 +671,7 @@ internal abstract class ServerManager : IServerManager {
                     entitySpawnList.Add(entitySpawn);
                 }
 
-                Logger.Info($"Sending that entity '{entityKey.EntityId}' is already in scene to '{playerData.Id}'");
+                Logger.Debug($"Sending that entity '{entityKey.EntityId}' is already in scene to '{playerData.Id}'");
 
                 var entityUpdate = new EntityUpdate {
                     SceneName = playerData.CurrentScene, Visit = playerData.SceneVisit, Epoch = CoopContext.Epoch,
@@ -900,8 +900,8 @@ internal abstract class ServerManager : IServerManager {
             entityData = new ServerEntityData();
             _entityData[serverEntityKey] = entityData;
         }
-        
-        Logger.Info($"Received EntitySpawn from {id}, with entity {entitySpawn.Id}, {entitySpawn.SpawningType}, {entitySpawn.SpawnedType}");
+
+        Logger.Debug($"Received EntitySpawn from {id}, with entity {entitySpawn.Id}, {entitySpawn.SpawningType}, {entitySpawn.SpawnedType}");
 
         if (entityData.Retired) return;
         entityData.Spawned = true;

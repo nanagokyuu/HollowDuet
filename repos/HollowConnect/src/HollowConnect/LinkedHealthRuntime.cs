@@ -297,8 +297,8 @@ public sealed partial class CoopRuntime {
         Lock(); SendDown();
     }
     private PersonalDeath CaptureLinkedDisconnectDeath() {
-        if (!linkedHealthStateReceived || linkedHealthCurrent != 0 || linkedHealthPlayerData != PlayerData.instance || HeroController.instance == null) return null;
-        var hero = HeroController.instance;
+        var hero = HeroController.UnsafeInstance;
+        if (!linkedHealthStateReceived || linkedHealthCurrent != 0 || linkedHealthPlayerData != PlayerData.instance || hero == null) return null;
         var method = typeof(HeroController).GetMethod("Die", BindingFlags.Instance | BindingFlags.NonPublic);
         return new PersonalDeath(hero, () => (IEnumerator)method.Invoke(hero, null));
     }

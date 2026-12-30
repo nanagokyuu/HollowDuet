@@ -21,6 +21,7 @@ internal sealed class PresentationComponent : EntityComponent {
         internal tk2dBaseSprite[] Sprites;
         internal tk2dSpriteAnimator[] Animators;
         internal ParticleSystem[] Particles;
+        internal byte[] ParticleFlags;
         internal MaterialPropertyBlock[] Blocks;
         internal uint[] Playback;
         internal string[] Clips;
@@ -37,7 +38,7 @@ internal sealed class PresentationComponent : EntityComponent {
             var animators=sprites.Select(s=>s.GetComponent<tk2dSpriteAnimator>()).ToArray();
             if(Renderers!=null&&Renderers.SequenceEqual(renderers)&&Sprites.SequenceEqual(sprites)&&Particles.SequenceEqual(particles)&&Animators.SequenceEqual(animators))return;
             Renderers=renderers;Sprites=sprites;
-            Animators=Sprites.Select(s=>s.GetComponent<tk2dSpriteAnimator>()).ToArray();Particles=go.GetComponents<ParticleSystem>();
+            Animators=animators;Particles=particles;ParticleFlags=new byte[particles.Length];
             Blocks=Renderers.Select(_=>new MaterialPropertyBlock()).ToArray();Playback=new uint[Sprites.Length];Clips=new string[Sprites.Length];EffectiveClips=new tk2dSpriteAnimationClip[Sprites.Length];
         }
     }
@@ -54,12 +55,12 @@ internal sealed class PresentationComponent : EntityComponent {
     private readonly HashSet<tk2dSpriteAnimator> watched=new();
     private readonly On.tk2dSpriteAnimator.hook_Play_tk2dSpriteAnimationClip_float_float playHook;
     private readonly PresentationOrder order=new();
-    private PresentationState sample=new(),previous;
+    private PresentationState sample=new(),previous,lastReceivedState;
     private readonly PresentationState localSample=new();
     private Binding[] nodes=Array.Empty<Binding>();
     private uint revision,playbackSerial;
     private float next,rebuild,refresh,dormantRefresh;
-    private bool applying,reportedLimit,wasVisible;
+    private bool applying,reportedLimit,wasVisible,pendingActivation;
     internal PresentationComponent(NetClient client,ulong entityId,HostClientPair<GameObject> objects,FinalBossCorpseContinuation corpse)
         :base(client,entityId,objects) {
         id=entityId;finalCorpse=corpse;budget=Budgets.GetValue(client,_=>new PresentationBudget());
@@ -98,9 +99,30 @@ internal sealed class PresentationComponent : EntityComponent {
         orig(self,clip,time,fps);
         if(!IsControlled&&!applying&&starts&&clip!=null)playback[self.GetInstanceID()]=++playbackSerial;
     }
+    private static float SafeFloat(float v,float min,float max,float fallback=0)=>
+        float.IsNaN(v)||float.IsInfinity(v)?fallback:System.Math.Max(min,System.Math.Min(max,v));
+    private static PresentationState.Vector ResolvePoseVector(
+        Vector3 raw, PresentationState prior, string path, int kind, PresentationState.Vector fallback, bool isRotation) {
+        if (isRotation) raw = CombatStateComponent.NormalizeRotation(raw);
+        if (PositionInterpolation.IsFinite(raw)) {
+            return new PresentationState.Vector(
+                SafeFloat(raw.x, -100000, 100000),
+                SafeFloat(raw.y, -100000, 100000),
+                SafeFloat(raw.z, -100000, 100000));
+        }
+        if (prior != null) {
+            for (var i = 0; i < prior.Nodes.Count; i++) {
+                var prev = prior.Nodes[i];
+                if (!prev.Gone && prev.OwnPose && prev.Path == path)
+                    return kind == 0 ? prev.Position : kind == 1 ? prev.Rotation : prev.Scale;
+            }
+        }
+        return fallback;
+    }
     private static PresentationState.Vector Vec(Vector3 v)=>new(v.x,v.y,v.z);
     private static Vector3 Vec(PresentationState.Vector v)=>new(v.X,v.Y,v.Z);
-    private static PresentationState.Tint Tint(Color c)=>new(c.r,c.g,c.b,c.a);
+    private static PresentationState.Tint Tint(Color c)=>
+        new(SafeFloat(c.r,-100,100,1),SafeFloat(c.g,-100,100,1),SafeFloat(c.b,-100,100,1),SafeFloat(c.a,-100,100,1));
     private static Color Tint(PresentationState.Tint c)=>new(c.R,c.G,c.B,c.A);
     private static MaterialColors Colors(Material material) {
         // Authorities usually share sprite materials across hundreds of
@@ -125,7 +147,13 @@ internal sealed class PresentationComponent : EntityComponent {
             var n=state.Nodes[index++];var h=native?b.Host:b.Client;var t=h.Transform;
             n.Path=b.Path;n.Gone=t==null;if(t==null)continue;
             n.Active=t.gameObject.activeSelf;n.OwnPose=b.OwnPose;
-            if(n.OwnPose){n.Parent=EntityReferences.Capture(t.parent==null?null:t.parent.gameObject);n.Position=Vec(t.localPosition);n.Rotation=Vec(t.localEulerAngles);n.Scale=Vec(t.localScale);}
+            if(n.OwnPose){
+                n.Parent=EntityReferences.Capture(t.parent==null?null:t.parent.gameObject);
+                var prior=native?previous:null;
+                n.Position=ResolvePoseVector(t.localPosition,prior,b.Path,0,default,false);
+                n.Rotation=ResolvePoseVector(t.localEulerAngles,prior,b.Path,1,default,true);
+                n.Scale=ResolvePoseVector(t.localScale,prior,b.Path,2,new PresentationState.Vector(1,1,1),false);
+            }
             Resize(n.Renderers,System.Math.Min(h.Renderers.Length,PresentationState.MaxComponents),()=>new PresentationState.Renderer());
             for(var i=0;i<n.Renderers.Count;i++) {
                 var r=h.Renderers[i];var item=n.Renderers[i];item.Enabled=r!=null&&r.enabled;item.Colors=0;
@@ -139,14 +167,18 @@ internal sealed class PresentationComponent : EntityComponent {
                 item.Frame=sprite==null?-1:sprite.spriteId;item.Color=Tint(sprite==null?Color.white:sprite.color);
                 item.Enabled=animator!=null&&animator.enabled;item.Clip="";item.Playback=0;item.Wrap=0;item.Playing=false;item.Time=0;item.Fps=0;
                 if(clip!=null) {
-                    item.Clip=clip.name;item.Wrap=(byte)clip.wrapMode;item.Playing=animator.enabled&&animator.Playing&&clip.fps>0&&clip.wrapMode!=tk2dSpriteAnimationClip.WrapMode.RandomFrame&&clip.wrapMode!=tk2dSpriteAnimationClip.WrapMode.RandomLoop;
-                    item.Time=System.Math.Max(0,animator.ClipTimeSeconds);item.Fps=System.Math.Max(0,animator.ClipFps);
+                    item.Clip=clip.name??"";item.Wrap=(byte)clip.wrapMode;
+                    item.Time=SafeFloat(animator.ClipTimeSeconds,0,1000000);item.Fps=SafeFloat(animator.ClipFps,0,1000);
+                    item.Playing=animator.enabled&&animator.Playing&&item.Fps>0&&item.Clip.Length!=0&&clip.wrapMode!=tk2dSpriteAnimationClip.WrapMode.RandomFrame&&clip.wrapMode!=tk2dSpriteAnimationClip.WrapMode.RandomLoop;
                     if(native)playback.TryGetValue(animator.GetInstanceID(),out item.Playback);else item.Playback=h.Playback[i];
                 }
             }
             n.Particles.Clear();
             for(var i=0;i<h.Particles.Length&&i<PresentationState.MaxComponents;i++) {
-                var particle=h.Particles[i];n.Particles.Add((byte)((particle!=null&&particle.isPlaying?1:0)|(particle!=null&&particle.isEmitting?2:0)));
+                var particle=h.Particles[i];
+                var playing=particle!=null&&particle.isPlaying;
+                var emitting=playing&&particle.isEmitting&&particle.emission.enabled;
+                n.Particles.Add((byte)((playing?1:0)|(emitting?2:0)));
             }
         }
         if(state.Nodes.Count>index)state.Nodes.RemoveRange(index,state.Nodes.Count-index);
@@ -167,11 +199,17 @@ internal sealed class PresentationComponent : EntityComponent {
         wasVisible=visible;
         if(!visible)dormantRefresh=CombatSampling.Next(Time.unscaledTime,id,.85f);
         var state=Capture();
-        if(state.SamePresentation(previous)&&(!visible||Time.unscaledTime<refresh))return;
+        var changed=!state.SamePresentation(previous);
+        if(!changed&&(!visible||Time.unscaledTime<refresh))return;
         state.Revision=revision+1;Packet encoded;
         try{encoded=state.Encode();}
         catch(FormatException e){if(!reportedLimit){reportedLimit=true;Logger.Warn($"Presentation snapshot limit: {id} {GameObject.Host.name}: {e.Message}");}return;}
-        if(!budget.Spend(Time.unscaledTime,encoded.Length))return;
+        if(!budget.Spend(Time.unscaledTime,encoded.Length,!changed)){
+            // Retry an unsent initial snapshot on the next frame instead of
+            // waiting 50ms, so short-lived hazards show up immediately.
+            if(previous==null)next=Time.unscaledTime+.016f;
+            return;
+        }
         revision=state.Revision;sample=previous??new PresentationState();previous=state;
         // Static poses already have reliable delivery and a late-join cache.
         // Keep a slower repair for them; only running visuals need live clocks.
@@ -179,17 +217,26 @@ internal sealed class PresentationComponent : EntityComponent {
         refresh=CombatSampling.Next(Time.unscaledTime,id,running?.85f:5f);
         SendData(new EntityNetworkData{Type=EntityComponentType.Presentation,Packet=encoded});
     }
-    public override void InitializeHost(){previous=null;next=0;refresh=0;dormantRefresh=0;wasVisible=false;order.Clear();}
+    public override void InitializeHost(){previous=null;lastReceivedState=null;pendingActivation=false;next=0;refresh=0;dormantRefresh=0;wasVisible=false;order.Clear();}
     public override void Update(EntityNetworkData data,bool snapshot) {
         if(!IsControlled)return;
         var state=PresentationState.Decode(data.Packet);
         if(!order.Accept(CoopContext.Epoch,state.Revision))return;
         if(Time.unscaledTime>=rebuild)Build();
+        lastReceivedState=state;
+        pendingActivation=false;
         applying=true;
         try {foreach(var n in state.Nodes)Apply(n,false,snapshot);}
         finally {applying=false;}
     }
-    private void Apply(PresentationState.Node n,bool native,bool snapshot) {
+    internal void ReapplyOnActivation(bool force=false) {
+        if(!IsControlled||lastReceivedState==null||(!force&&!pendingActivation))return;
+        pendingActivation=false;
+        applying=true;
+        try {foreach(var n in lastReceivedState.Nodes)Apply(n,false,false,true);}
+        finally {applying=false;}
+    }
+    private void Apply(PresentationState.Node n,bool native,bool snapshot,bool activationReapply=false) {
         if(Personal(n.Path))return;
         if(!bindings.TryGetValue(n.Path,out var binding)) {
             var host=EntityReferences.Resolve("e:"+id+(n.Path.Length==0?"":"/"+n.Path),false);
@@ -200,7 +247,7 @@ internal sealed class PresentationComponent : EntityComponent {
         binding.OwnPose=n.OwnPose;
         var b=native?binding.Host:binding.Client;var t=b.Transform;if(t==null)return;
         if(n.Gone){t.gameObject.SetActive(false);return;}
-        if(n.OwnPose&&n.Path.Length!=0) {
+        if(!activationReapply&&n.OwnPose&&n.Path.Length!=0) {
             var parent=EntityReferences.Resolve(n.Parent,!native);
             if((n.Parent.Length==0||parent!=null)&&(parent==null||parent.transform!=t&&!parent.transform.IsChildOf(t))) {
                 var p=parent==null?null:parent.transform;var changed=t.parent!=p;
@@ -243,7 +290,7 @@ internal sealed class PresentationComponent : EntityComponent {
                     var duration=clip.frames.Length/System.Math.Max(1,v.Fps);
                     var drift=a.CurrentClip==null?float.PositiveInfinity:System.Math.Abs(a.ClipTimeSeconds-v.Time);
                     if(clip.wrapMode==tk2dSpriteAnimationClip.WrapMode.Loop&&duration>0)drift=(float)System.Math.Abs(System.Math.IEEERemainder(drift,duration));
-                    if(changed||a.CurrentClip!=clip||!a.Playing||drift>.18f){a.Stop();a.Play(clip,v.Time,v.Fps);}
+                    if(changed||a.CurrentClip!=clip||!a.Playing||(!activationReapply&&drift>.18f)){a.Stop();a.Play(clip,v.Time,v.Fps);}
                     a.ClipFps=v.Fps;
                 } else {
                     if(clip!=null&&(changed||a.CurrentClip!=clip))a.Play(clip,v.Time,v.Fps);
@@ -256,12 +303,43 @@ internal sealed class PresentationComponent : EntityComponent {
             }
             if(!v.Playing&&v.Frame>=0&&s.Collection!=null&&v.Frame<s.Collection.spriteDefinitions.Length)s.spriteId=v.Frame;
         }
+        var nodeActive=t.gameObject.activeInHierarchy;
+        if(!native&&!nodeActive&&n.Sprites.Any(s=>s.Playing))pendingActivation=true;
         for(var i=0;i<n.Particles.Count&&i<b.Particles.Length;i++) {
             var p=b.Particles[i];if(p==null)continue;var v=n.Particles[i];
-            if((v&1)!=0&&!p.isPlaying)p.Play(false);else if((v&1)==0&&p.isPlaying)p.Stop(false,ParticleSystemStopBehavior.StopEmittingAndClear);else if((v&2)==0&&p.isEmitting)p.Stop(false,ParticleSystemStopBehavior.StopEmitting);
+            if(!native&&!p.gameObject.activeInHierarchy) {
+                // Unity silently ignores ParticleSystem.Play while inactive.
+                // Defer until root/child activation so flame trails start immediately.
+                b.ParticleFlags[i]=0;
+                if((v&1)!=0)pendingActivation=true;
+                continue;
+            }
+            var emitting=(v&2)!=0;
+            // StopEmitting can leave isPlaying true while old particles fade.
+            // Restart on a new emission edge or whenever a looping emitter stopped.
+            var resume=emitting && ((b.ParticleFlags[i]&2)==0 || p.main.loop) && !p.isEmitting;
+            b.ParticleFlags[i]=v;
+            if((v&1)==0) {
+                if(p.isPlaying || p.particleCount>0)p.Stop(false,ParticleSystemStopBehavior.StopEmittingAndClear);
+            } else if(emitting) {
+                // Native FSM actions (SetParticleEmission) toggle emission.enabled.
+                // Play(false) alone emits nothing if emission.enabled remained false.
+                var emission=p.emission;
+                if(!emission.enabled)emission.enabled=true;
+                if(!p.isPlaying || resume)p.Play(false);
+            } else {
+                // Keep native looping systems playing on authority takeover so
+                // subsequent SetParticleEmission(true) calls resume cleanly.
+                if(p.main.loop) {
+                    var emission=p.emission;
+                    if(emission.enabled)emission.enabled=false;
+                }
+                if((!native || !p.main.loop) && p.isEmitting)p.Stop(false,ParticleSystemStopBehavior.StopEmitting);
+            }
         }
     }
     internal void PrepareTakeover() {
+        lastReceivedState=null;pendingActivation=false;
         Build();
         foreach(var b in nodes)b.Client.Motion?.Flush();
         var state=Capture(false);
@@ -272,6 +350,6 @@ internal sealed class PresentationComponent : EntityComponent {
     public override void Destroy() {
         MonoBehaviourUtil.Instance.OnUpdateEvent-=Tick;
         foreach(var a in watched)EntityHooks.ForgetAnimator(a,null,playHook);
-        watched.Clear();bindings.Clear();playback.Clear();
+        watched.Clear();bindings.Clear();playback.Clear();lastReceivedState=null;pendingActivation=false;
     }
 }

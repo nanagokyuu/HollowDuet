@@ -57,7 +57,7 @@ public sealed partial class CoopRuntime {
             rescueTrail.Clear(); rescueTrailScene = scene.handle; rescueTrailEpoch = CoopContext.Epoch;
             rescueSupport = null;
         }
-        var hero = HeroController.instance;
+        var hero = HeroController.UnsafeInstance;
         if (hero == null || !Playable || Resetting || Returning || changingScene || GameManager.instance.isPaused) return;
         if (!Down) {
             var hornetActive = CoopContext.IsHornetActive?.Invoke() == true;

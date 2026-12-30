@@ -685,9 +685,10 @@ internal class ClientManager : IClientManager {
         }
         
         // Add the username to the player if we are in-game already
-        if (HeroController.instance && HeroController.instance.gameObject) {
+        var hero = HeroController.UnsafeInstance;
+        if (hero != null && hero.gameObject != null) {
             _playerManager.AddNameToPlayer(
-                HeroController.instance.gameObject,
+                hero.gameObject,
                 _username,
                 _playerManager.LocalPlayerTeam
             );
@@ -706,7 +707,8 @@ internal class ClientManager : IClientManager {
             PublishLocalSkin();
         }
         var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-        if (HeroController.instance != null && HeroController.instance.isHeroInPosition &&
+        var currentHero = HeroController.UnsafeInstance;
+        if (currentHero != null && currentHero.isHeroInPosition &&
             !global::GameManager.instance.IsInSceneTransition && !SceneUtil.IsNonGameplayScene(scene.name)) {
             _entityManager.PrepareCurrentScene(scene);
             OnSceneChange(default, scene);
@@ -1283,8 +1285,9 @@ internal class ClientManager : IClientManager {
         ushort animationClipId = 0;
 
         // If we do have a HeroController instance, use its values
-        if (HeroController.instance) {
-            var transform = ((UnityEngine.Component)HeroController.instance).transform;
+        var localHero = HeroController.UnsafeInstance;
+        if (localHero != null) {
+            var transform = ((UnityEngine.Component)localHero).transform;
             var transformPos = transform.position;
 
             position = new Vector2(transformPos.x, transformPos.y);

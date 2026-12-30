@@ -366,9 +366,19 @@ internal class Entity {
             // Unknown native projectile controllers must not integrate motion
             // on top of the authority's transforms. DamageHero stays local.
             foreach (var script in Object.Client.GetComponents<MonoBehaviour>()) {
-                if (script == null || script is HealthManager || script is DamageHero || script is EnemyDeathEffects || script is PlayMakerFSM || script is tk2dSpriteAnimator) continue;
+                if (script == null || script is HealthManager || script is DamageHero || script is EnemyDeathEffects || script is PlayMakerFSM || script is tk2dSpriteAnimator || script is tk2dBaseSprite) continue;
                 if (script.GetType().Assembly == typeof(HealthManager).Assembly) { script.StopAllCoroutines(); script.enabled = false; }
             }
+        }
+        // Replica visual activation and lifetime belong to the authority's
+        // Presentation/CombatState stream. Local auto-disable/auto-destroy/fade
+        // timers can prematurely hide or permanently destroy flame trails.
+        foreach (var script in Object.Client.GetComponentsInChildren<MonoBehaviour>(true)) {
+            if (!IsReplicaVisualAutoKill(script)) continue;
+            if (arenaReward?.IsClientReward(script.gameObject) == true || FinalCorpse?.IsCorpseSubtree(script.gameObject) == true) continue;
+            script.CancelInvoke();
+            script.StopAllCoroutines();
+            script.enabled = false;
         }
 
         _components = new Dictionary<EntityComponentType, EntityComponent>();
@@ -640,8 +650,10 @@ internal class Entity {
         }
         
         EntityInitializer.RemoveClientTypes(Object.Client);
-        _components[EntityComponentType.CombatState] = new CombatStateComponent(_netClient, Id, Object, FinalCorpse);
-        _components[EntityComponentType.Presentation] = new PresentationComponent(_netClient, Id, Object, FinalCorpse);
+        var presentationComponent = new PresentationComponent(_netClient, Id, Object, FinalCorpse);
+        _components[EntityComponentType.CombatState] = new CombatStateComponent(
+            _netClient, Id, Object, FinalCorpse, () => presentationComponent.ReapplyOnActivation(true));
+        _components[EntityComponentType.Presentation] = presentationComponent;
 
         // Instantiate all types defined in the entity registry, which are passed to the constructor
         foreach (var type in types) {
@@ -1214,7 +1226,10 @@ internal class Entity {
             var newScaleZ = hostLocalScale.z == 0 || hostLossyScale.z == 0
                 ? 0f
                 : clientScale.z / (hostLossyScale.z / hostLocalScale.z);
-        
+            if (!IsFinite(newScaleX)) newScaleX = hostLocalScale.x;
+            if (!IsFinite(newScaleY)) newScaleY = hostLocalScale.y;
+            if (!IsFinite(newScaleZ)) newScaleZ = hostLocalScale.z;
+
             Object.Host.transform.localScale = _lastScale = new Vector3(newScaleX, newScaleY, newScaleZ);
         }
 
@@ -1341,6 +1356,20 @@ internal class Entity {
         arenaReward?.ResumeAuthority();
     }
 
+    private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+    private static bool IsReplicaVisualAutoKill(MonoBehaviour script) {
+        if (script == null) return false;
+        var name = script.GetType().Name;
+        return name == "ParticleSystemAutoDestroy" || name == "ParticleSystemAutoDisable" ||
+               name == "ParticleSystemAutoRecycle" || name == "SimpleFadeOut" ||
+               name == "DeactivateAfter2dtkAnimation" || name == "RecycleAfter2dtkAnimation" ||
+               name == "DeactivateAfterDelay" || name == "AutoRecycleSelf" ||
+               name == "PlayAudioAndRecycle";
+    }
+
+    private HashSet<EntityComponentType> _reportedComponentErrors;
+
     /// <summary>
     /// Updates the position of the client entity.
     /// </summary>
@@ -1351,11 +1380,15 @@ internal class Entity {
             Logger.Warn($"Cannot update position for entity ({Id}, {Type}), client or host object is null");
             return;
         }
-        
+        if (!IsFinite(position.X) || !IsFinite(position.Y)) return;
+        var z = Object.Host.transform.position.z;
+        if (!IsFinite(z)) z = Object.Client.transform.position.z;
+        if (!IsFinite(z)) z = 0f;
+
         var unityPos = new Vector3(
             position.X, 
             position.Y,
-            Object.Host.transform.position.z
+            z
         );
 
         var positionInterpolation = Object.Client.GetComponent<PositionInterpolation>();
@@ -1389,7 +1422,7 @@ internal class Entity {
 
                     localScale.x = currentScaleX;
                 }
-            } else {
+            } else if (IsFinite(scale.xScale)) {
                 localScale.x = scale.xScale;
             }
         }
@@ -1403,7 +1436,7 @@ internal class Entity {
 
                     localScale.y = currentScaleY;
                 }
-            } else {
+            } else if (IsFinite(scale.yScale)) {
                 localScale.y = scale.yScale;
             }
         }
@@ -1417,7 +1450,7 @@ internal class Entity {
 
                     localScale.z = currentScaleZ;
                 }
-            } else {
+            } else if (IsFinite(scale.zScale)) {
                 localScale.z = scale.zScale;
             }
         }
@@ -1446,7 +1479,12 @@ internal class Entity {
     public void UpdateIsActive(bool active) {
         if (Object.Client != null) {
             Logger.Debug($"Entity '{Object.Client.name}' received active: {active}");
+            var wasActive = Object.Client.activeSelf;
             Object.Client.SetActive(active);
+            if (active && !wasActive && _components.TryGetValue(EntityComponentType.Presentation, out var comp) &&
+                comp is PresentationComponent presentation) {
+                presentation.ReapplyOnActivation(true);
+            }
         } else {
             Logger.Warn($"Entity ({Id}, {Type}) could not update active, because client object is null");
         }
@@ -1459,50 +1497,60 @@ internal class Entity {
     /// <param name="alreadyInSceneUpdate">Whether this data is from an already in scene update.</param>
     public void UpdateData(List<EntityNetworkData> entityNetworkData, bool alreadyInSceneUpdate) {
         foreach (var data in entityNetworkData) {
-            if (data.Type == EntityComponentType.Fsm) {
-                PlayMakerFSM fsm;
-                byte stateIndex;
-                byte actionIndex;
+            try {
+                if (data.Type == EntityComponentType.Fsm) {
+                    PlayMakerFSM fsm;
+                    byte stateIndex;
+                    byte actionIndex;
 
-                if (_fsms.Client.Count > 1) {
-                    // Do a check on the length of the data
-                    if (data.Packet.Length < 3) {
-                        continue;
+                    if (_fsms.Client.Count > 1) {
+                        // Do a check on the length of the data
+                        if (data.Packet.Length < 3) {
+                            continue;
+                        }
+
+                        var fsmIndex = data.Packet.ReadByte();
+                        if (fsmIndex >= _fsms.Client.Count) continue;
+                        fsm = _fsms.Client[fsmIndex];
+
+                        stateIndex = data.Packet.ReadByte();
+                        actionIndex = data.Packet.ReadByte();
+                    } else {
+                        // Do a check on the length of the data
+                        if (data.Packet.Length < 2) {
+                            continue;
+                        }
+
+                        fsm = _fsms.Client[0];
+
+                        stateIndex = data.Packet.ReadByte();
+                        actionIndex = data.Packet.ReadByte();
                     }
 
-                    var fsmIndex = data.Packet.ReadByte();
-                    if (fsmIndex >= _fsms.Client.Count) continue;
-                    fsm = _fsms.Client[fsmIndex];
+                    if (fsm == null || stateIndex >= fsm.FsmStates.Length) continue;
+                    var state = fsm.FsmStates[stateIndex];
+                    if (actionIndex >= state.Actions.Length) continue;
+                    var action = state.Actions[actionIndex];
+                    if (IsArenaMusicBroadcast(action)) continue;
 
-                    stateIndex = data.Packet.ReadByte();
-                    actionIndex = data.Packet.ReadByte();
-                } else {
-                    // Do a check on the length of the data
-                    if (data.Packet.Length < 2) {
-                        continue;
-                    }
+                    Logger.Debug($"Received entity network data for FSM: {fsm.Fsm.Name}, {state.Name}, {actionIndex} ({action.GetType()})");
 
-                    fsm = _fsms.Client[0];
+                    EntityFsmActions.ApplyNetworkDataFromAction(data, action);
 
-                    stateIndex = data.Packet.ReadByte();
-                    actionIndex = data.Packet.ReadByte();
+                    continue;
                 }
 
-                if (fsm == null || stateIndex >= fsm.FsmStates.Length) continue;
-                var state = fsm.FsmStates[stateIndex];
-                if (actionIndex >= state.Actions.Length) continue;
-                var action = state.Actions[actionIndex];
-                if (IsArenaMusicBroadcast(action)) continue;
-                
-                Logger.Debug($"Received entity network data for FSM: {fsm.Fsm.Name}, {state.Name}, {actionIndex} ({action.GetType()})");
-
-                EntityFsmActions.ApplyNetworkDataFromAction(data, action);
-
-                continue;
-            }
-
-            if (_components.TryGetValue(data.Type, out var component)) {
-                component.Update(data, alreadyInSceneUpdate);
+                if (_components.TryGetValue(data.Type, out var component)) {
+                    component.Update(data, alreadyInSceneUpdate);
+                }
+            } catch (Exception e) {
+                // Isolate component failures so one malformed component packet
+                // cannot abort Presentation, HealthManager or FSM updates in
+                // the same ReliableEntityUpdate batch.
+                _reportedComponentErrors ??= new HashSet<EntityComponentType>();
+                if (_reportedComponentErrors.Add(data.Type)) {
+                    Logger.Error($"Entity ({Id}, {Type}, {SourceScene}) component {data.Type} update failed: {e}");
+                }
             }
         }
     }

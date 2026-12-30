@@ -16,7 +16,12 @@ internal sealed class PositionInterpolation : MonoBehaviour {
     private void LateUpdate() {
         if (Smooth && history.HasSamples) Apply(history.Evaluate(Time.time, PredictPlayer));
     }
+    internal static bool IsFinite(Vector3 v) =>
+        !float.IsNaN(v.x) && !float.IsInfinity(v.x) &&
+        !float.IsNaN(v.y) && !float.IsInfinity(v.y) &&
+        !float.IsNaN(v.z) && !float.IsInfinity(v.z);
     public void SetNewPosition(Vector3 position, bool immediate = false) {
+        if (!IsFinite(position)) return;
         if (!Smooth || immediate || !gameObject.activeInHierarchy) {
             history.Clear();
             if (PredictPlayer) history.Add(position, Time.time);

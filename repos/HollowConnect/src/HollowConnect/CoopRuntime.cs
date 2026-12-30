@@ -112,15 +112,25 @@ public sealed partial class CoopRuntime : MonoBehaviour {
     private string debugExportPath = "";
     internal static double Now => (DateTime.UtcNow - new DateTime(2020, 1, 1)).TotalSeconds;
     internal bool Connected => api != null && api.NetClient.IsConnected && Session.Length > 0;
-    internal bool Playable => HeroController.instance != null && GameManager.instance != null &&
-        !GameManager.instance.IsInSceneTransition && HeroController.instance.isHeroInPosition;
-    private bool CanStartWarp => Playable && !SceneUtil.IsNonGameplayScene(UnitySceneManager.GetActiveScene().name) &&
-        !Down && !Resetting && !Returning && !changingScene && !Observing && !BenchwarpStarting &&
-        IsLocalHeroControlReady(HeroController.instance) &&
-        !HeroController.instance.cState.dead && !IsHornetDeadNow() && !HeroController.instance.cState.hazardDeath &&
-        !HeroController.instance.cState.hazardRespawning && !HeroController.instance.cState.transitioning &&
-        HeroController.instance.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
-        !GameManager.instance.isPaused && Time.timeScale > 0;
+    internal bool Playable {
+        get {
+            var hero = HeroController.UnsafeInstance;
+            return hero != null && GameManager.instance != null &&
+                !GameManager.instance.IsInSceneTransition && hero.isHeroInPosition;
+        }
+    }
+    private bool CanStartWarp {
+        get {
+            var hero = HeroController.UnsafeInstance;
+            return Playable && hero != null && !SceneUtil.IsNonGameplayScene(UnitySceneManager.GetActiveScene().name) &&
+                !Down && !Resetting && !Returning && !changingScene && !Observing && !BenchwarpStarting &&
+                IsLocalHeroControlReady(hero) &&
+                !hero.cState.dead && !IsHornetDeadNow() && !hero.cState.hazardDeath &&
+                !hero.cState.hazardRespawning && !hero.cState.transitioning &&
+                hero.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
+                !GameManager.instance.isPaused && Time.timeScale > 0;
+        }
+    }
 
     internal string RequestTeammateWarp(string targetName) {
         if (!Connected) return "请先加入联机房间";
@@ -195,7 +205,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
 
     internal SaveSafetySnapshot BuildDebugSnapshot() {
         var gm = GameManager.instance;
-        var hero = HeroController.instance;
+        var hero = HeroController.UnsafeInstance;
         var camera = GameCameras.instance?.cameraController;
         var pd = PlayerData.instance;
         var body = hero == null ? null : hero.GetComponent<Rigidbody2D>();
@@ -759,7 +769,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         TickLinkedHealth();
         resourceNotifications.Tick(Connected && Shared && Playable && !Down && !Resetting && !Returning &&
             !GameManager.instance.isPaused && Time.timeScale > 0 &&
-            IsLocalHeroControlReady(HeroController.instance));
+            IsLocalHeroControlReady(HeroController.UnsafeInstance));
         RecoverWhiteDefenderDreamEntry();
         RecoverPendingWarpEntry();
         if (!Connected) return;
@@ -879,7 +889,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
     }
 
     private void SendPresence() {
-        var hero = HeroController.instance;
+        var hero = HeroController.UnsafeInstance;
         if (hero == null) return;
         Vector3 pos;
         if (!Down && !Observing && CoopContext.IsHornetActive?.Invoke() == true) {
@@ -1019,11 +1029,11 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         if (protectionSceneHandle != scene.handle || protectionSession != Session) {
             protectionSceneHandle = scene.handle; protectionSession = Session; entryProtection.Begin();
         }
-        var hero = HeroController.instance;
+        var hero = HeroController.UnsafeInstance;
         var camera = GameCameras.instance?.cameraController;
         // Observation has its own noncombat protection. Keep the ordinary
         // entry grace independent so it is not restarted by our input lock.
-        var ready = Playable && !changingScene && !Down && !Resetting && !Returning && (IsLocalHeroControlReady(hero) || Observing) &&
+        var ready = Playable && hero != null && !changingScene && !Down && !Resetting && !Returning && (IsLocalHeroControlReady(hero) || Observing) &&
             !hero.cState.dead && !IsHornetDeadNow() && !hero.cState.transitioning && hero.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
             Time.timeScale > 0 && camera != null && camera.mode != CameraController.CameraMode.FROZEN &&
             api.ClientManager is Hkmp.Game.Client.ClientManager manager && manager.SceneSnapshotReady;

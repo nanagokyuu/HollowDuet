@@ -92,8 +92,9 @@ internal sealed class FinalBossCorpseContinuation {
     }
     internal bool IsPersonalPath(string nodePath) => seed && !rejected &&
         (nodePath == path || nodePath.StartsWith(path + "/", StringComparison.Ordinal));
-    internal bool KeepClientPart(GameObject go) => seed && !rejected && corpse != null && go != null &&
+    internal bool IsCorpseSubtree(GameObject go) => corpse != null && go != null &&
         (go == corpse || go.transform.IsChildOf(corpse.transform));
+    internal bool KeepClientPart(GameObject go) => seed && !rejected && IsCorpseSubtree(go);
 
     internal void TryStart() {
         if (Released || rejected) return;
