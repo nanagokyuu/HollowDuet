@@ -20,6 +20,114 @@ public sealed partial class CoopRuntime {
             ? CoopContext.IsHornetControlReady?.Invoke() == true
             : hero != null && hero.acceptingInput && !hero.controlReqlinquished;
 
+    internal static bool IsLocalHeroStateReady(
+        bool hornetActive,
+        bool hornetStateReady,
+        bool hornetControlReady,
+        bool hornetDead,
+        bool requireControl,
+        bool knightPresent,
+        bool knightAcceptingInput,
+        bool knightControlRelinquished,
+        bool knightDead,
+        bool knightHazardDeath,
+        bool knightHazardRespawning,
+        bool knightTransitioning,
+        GlobalEnums.HeroTransitionState knightTransitionState
+    ) {
+        if (hornetActive) {
+            if (hornetDead || !hornetStateReady) return false;
+            return !requireControl || hornetControlReady;
+        }
+
+        if (!knightPresent) return false;
+        if (requireControl && (!knightAcceptingInput || knightControlRelinquished)) return false;
+        return !knightDead && !knightHazardDeath && !knightHazardRespawning && !knightTransitioning &&
+            knightTransitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION;
+    }
+
+    internal static bool IsLocalHeroStateReady(HeroController hero, bool requireControl = true) {
+        if (CoopContext.IsHornetActive?.Invoke() == true) {
+            var hornetDead = IsHornetDeadNow();
+            var hornetControlReady = CoopContext.IsHornetControlReady?.Invoke() == true;
+            var hornetStateReady = CoopContext.IsHornetStateReady != null
+                ? CoopContext.IsHornetStateReady()
+                : (requireControl
+                    ? hornetControlReady
+                    : !hornetDead &&
+                      CoopContext.IsHornetHazardRespawning?.Invoke() != true &&
+                      CoopContext.ActiveLocalHero?.Invoke() != null);
+            return IsLocalHeroStateReady(
+                hornetActive: true,
+                hornetStateReady: hornetStateReady,
+                hornetControlReady: hornetControlReady,
+                hornetDead: hornetDead,
+                requireControl: requireControl,
+                knightPresent: false,
+                knightAcceptingInput: false,
+                knightControlRelinquished: false,
+                knightDead: false,
+                knightHazardDeath: false,
+                knightHazardRespawning: false,
+                knightTransitioning: false,
+                knightTransitionState: GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION);
+        }
+
+        var hasKnight = hero != null && hero.cState != null;
+        return IsLocalHeroStateReady(
+            hornetActive: false,
+            hornetStateReady: false,
+            hornetControlReady: false,
+            hornetDead: false,
+            requireControl: requireControl,
+            knightPresent: hasKnight,
+            knightAcceptingInput: hasKnight && hero.acceptingInput,
+            knightControlRelinquished: hasKnight && hero.controlReqlinquished,
+            knightDead: hasKnight && hero.cState.dead,
+            knightHazardDeath: hasKnight && hero.cState.hazardDeath,
+            knightHazardRespawning: hasKnight && hero.cState.hazardRespawning,
+            knightTransitioning: hasKnight && hero.cState.transitioning,
+            knightTransitionState: hasKnight ? hero.transitionState : GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION);
+    }
+
+    internal static bool IsLocalHeroDeadOrHazard(
+        bool hornetActive,
+        bool hornetPresent,
+        bool hornetDead,
+        bool hornetHazardRespawning,
+        bool knightPresent,
+        bool knightDead,
+        bool knightHazardDeath,
+        bool knightHazardRespawning
+    ) => hornetActive
+        ? !hornetPresent || hornetDead || hornetHazardRespawning
+        : !knightPresent || knightDead || knightHazardDeath || knightHazardRespawning;
+
+    internal static bool IsLocalHeroDeadOrHazard(HeroController hero) {
+        if (CoopContext.IsHornetActive?.Invoke() == true) {
+            return IsLocalHeroDeadOrHazard(
+                hornetActive: true,
+                hornetPresent: CoopContext.ActiveLocalHero?.Invoke() != null,
+                hornetDead: IsHornetDeadNow(),
+                hornetHazardRespawning: CoopContext.IsHornetHazardRespawning?.Invoke() == true,
+                knightPresent: false,
+                knightDead: false,
+                knightHazardDeath: false,
+                knightHazardRespawning: false);
+        }
+
+        var hasKnight = hero != null && hero.cState != null;
+        return IsLocalHeroDeadOrHazard(
+            hornetActive: false,
+            hornetPresent: false,
+            hornetDead: false,
+            hornetHazardRespawning: false,
+            knightPresent: hasKnight,
+            knightDead: hasKnight && hero.cState.dead,
+            knightHazardDeath: hasKnight && hero.cState.hazardDeath,
+            knightHazardRespawning: hasKnight && hero.cState.hazardRespawning);
+    }
+
     internal void SyncRemoteHeroHidden(ushort id, bool forceHide = false) {
         if (id == LocalId) return;
         var shouldHide = (shades != null && shades.Has(id)) || spectatorPeers.ContainsKey(id);

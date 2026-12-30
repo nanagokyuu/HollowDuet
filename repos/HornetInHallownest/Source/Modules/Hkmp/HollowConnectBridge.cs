@@ -41,6 +41,8 @@ internal static class HollowConnectBridge {
         BindField<Func<GameObject?>>(coopContext, "ActiveLocalHero", GetActiveLocalHero);
         BindField<Func<bool>>(coopContext, "IsHornetActive", GetIsHornetActive);
         BindField<Func<bool>>(coopContext, "IsHornetDead", GetIsHornetDead);
+        BindField<Func<bool>>(coopContext, "IsHornetStateReady", GetIsHornetStateReady);
+        BindField<Func<bool>>(coopContext, "IsHornetHazardRespawning", GetIsHornetHazardRespawning);
         BindField<Func<bool>>(coopContext, "IsHornetControlReady", GetIsHornetControlReady);
         BindField<Func<bool>>(coopContext, "IsHornetOnGround", GetIsHornetOnGround);
         BindField<Func<GameObject?, bool>>(coopContext, "IsLocalHornetAttack", CheckIsLocalHornetAttack);
@@ -154,10 +156,18 @@ internal static class HollowConnectBridge {
     private static bool GetIsHornetDead() =>
         HeroSwitch.HornetActive && HornetSpawner.Hornet is { } h && (h.cState.dead || h.cState.hazardDeath);
 
-    private static bool GetIsHornetControlReady() =>
+    private static bool GetIsHornetStateReady() =>
         HeroSwitch.HornetActive && HornetSpawner.Hornet is { } h &&
-        h.acceptingInput && !h.controlReqlinquished && !h.cState.dead && !h.cState.hazardDeath &&
+        !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning &&
+        !h.cState.transitioning &&
         h.transitionState == Silksong::GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION;
+
+    private static bool GetIsHornetHazardRespawning() =>
+        HeroSwitch.HornetActive && HornetSpawner.Hornet is { } h && h.cState.hazardRespawning;
+
+    private static bool GetIsHornetControlReady() =>
+        GetIsHornetStateReady() && HornetSpawner.Hornet is { } h &&
+        h.acceptingInput && !h.controlReqlinquished;
 
     private static bool GetIsHornetOnGround() =>
         HeroSwitch.HornetActive && HornetSpawner.Hornet is { } h && h.cState.onGround;
@@ -221,8 +231,17 @@ internal static class HollowConnectBridge {
 
     private static void HandleLocalHeroWarped(Vector3 pos) {
         if (!HeroSwitch.HornetActive || HornetSpawner.Hornet is not { } hero) return;
+        hero.SetHeroParent(null);
+        if (hero.gameObject.scene.name != "DontDestroyOnLoad")
+            UnityEngine.Object.DontDestroyOnLoad(hero.gameObject);
         ((UnityEngine.Component)hero).transform.position = pos + new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
-        if (hero.TryGetComponent<Rigidbody2D>(out var rb) && rb.simulated)
-            rb.SetVelocity(Vector2.zero);
+        Physics2D.SyncTransforms();
+        var hasRb = hero.TryGetComponent<Rigidbody2D>(out var rb);
+        if (hasRb && rb.simulated) rb.SetVelocity(Vector2.zero);
+        if (!hero.cState.dead && !hero.cState.hazardDeath && !IsCoopHeroSwitchBlocked()) {
+            hero.AffectedByGravity(true);
+            if (hasRb && hero.IsGravityApplied && rb.gravityScale <= Mathf.Epsilon)
+                rb.gravityScale = hero.DEFAULT_GRAVITY;
+        }
     }
 }

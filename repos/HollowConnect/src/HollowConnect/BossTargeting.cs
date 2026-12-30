@@ -28,8 +28,7 @@ public sealed partial class CoopRuntime {
         if (!Connected || Resetting || Returning || changingScene || !Playable || id < 0 || id > ushort.MaxValue) return null;
         if (id == LocalId) {
             var hero = HeroController.instance;
-            if (hero == null || Down || Observing || hero.cState.dead || hero.cState.hazardDeath || hero.cState.hazardRespawning ||
-                CoopContext.IsHornetDead?.Invoke() == true) return null;
+            if (hero == null || Down || Observing || IsLocalHeroDeadOrHazard(hero)) return null;
             var active = CoopContext.ActiveLocalHero?.Invoke();
             return active != null ? active : hero.gameObject;
         }

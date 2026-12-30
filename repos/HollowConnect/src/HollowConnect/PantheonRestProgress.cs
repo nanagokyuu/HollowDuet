@@ -12,8 +12,7 @@ public sealed partial class CoopRuntime {
         // Bench/conversation control locks must not defer the shared exit until
         // after the advancing teammate has already left. No hero state or
         // bindings change when this same-run rest context is adopted.
-        if (Down || !Playable || HeroController.instance.cState.dead || IsHornetDeadNow() || HeroController.instance.cState.hazardDeath ||
-            HeroController.instance.cState.hazardRespawning || CoopContext.LocalScene != "GG_Spa" || !BossSequenceController.IsInSequence ||
+        if (Down || !Playable || IsLocalHeroDeadOrHazard(HeroController.instance) || CoopContext.LocalScene != "GG_Spa" || !BossSequenceController.IsInSequence ||
             BossSceneController.Instance?.customExitPoint == null || Time.unscaledTime < nextRestProgress) return;
         nextRestProgress = Time.unscaledTime + .25f;
         var local = new Message { Scene = CoopContext.LocalScene };

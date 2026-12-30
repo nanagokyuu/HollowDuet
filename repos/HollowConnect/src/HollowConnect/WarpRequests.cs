@@ -37,17 +37,36 @@ public sealed partial class CoopRuntime {
         warpNoticeUntil = Time.realtimeSinceStartup + 3;
     }
 
+    private string ShowAndReturnWarpNotice(string text) {
+        ShowWarpNotice(text);
+        return text;
+    }
+
+    internal static string RandomTeammateWarpPrecheckMessage(
+        bool connected,
+        bool warpEnabled,
+        bool canStartWarp,
+        bool hasPendingWarp,
+        out bool shouldShowNotice
+    ) {
+        if (!connected) { shouldShowNotice = false; return "请先加入联机房间"; }
+        shouldShowNotice = true;
+        if (!warpEnabled) return "房主未开启队友传送";
+        if (!canStartWarp) return "当前无法传送，请等待操作或复位完成";
+        if (hasPendingWarp) return "正在等待上一次传送，请稍后再按 F3";
+        shouldShowNotice = false;
+        return null;
+    }
+
     internal string RequestRandomTeammateWarp() {
-        if (!Connected) return "请先加入联机房间";
-        if (!WarpEnabled) return "房主未开启队友传送";
-        if (!CanStartWarp) return "当前无法传送，请等待操作或复位完成";
-        if (pendingWarp != null) return "正在等待上一次传送，请稍后再按 F3";
+        var blocked = RandomTeammateWarpPrecheckMessage(
+            Connected, WarpEnabled, CanStartWarp, pendingWarp != null, out var shouldShowNotice);
+        if (blocked != null) return shouldShowNotice ? ShowAndReturnWarpNotice(blocked) : blocked;
 
         var available = AvailableWarpTeammates().Distinct().OrderBy(id => id).ToArray();
         if (available.Length == 0) {
             ClearTeammateWarpSequence();
-            ShowWarpNotice("没有可传送的在线队友");
-            return "没有可传送的在线队友";
+            return ShowAndReturnWarpNotice("没有可传送的在线队友");
         }
         teammateWarpSequence.Prepare(available);
         var target = teammateWarpSequence.CurrentTarget;
@@ -55,11 +74,9 @@ public sealed partial class CoopRuntime {
         teammateWarpInFlight = target;
         if (!BeginWarpRequest(target)) {
             teammateWarpInFlight = null;
-            return "已在等待该队友的传送回复";
+            return ShowAndReturnWarpNotice("已在等待该队友的传送回复");
         }
-        var message = "已按随机顺序请求传送到队友：" + TeammateDisplayName(target);
-        ShowWarpNotice(message);
-        return message;
+        return ShowAndReturnWarpNotice("已按随机顺序请求传送到队友：" + TeammateDisplayName(target));
     }
 
     private void CompleteTeammateWarpSequenceTarget(ushort target) {
@@ -116,7 +133,7 @@ public sealed partial class CoopRuntime {
             if (teammateWarpInFlight == request.Target) teammateWarpInFlight = null;
             pendingWarp = null;
             DebugEvent("warp-request-expired", DebugEventSeverity.Warning);
-            ShowWarpNotice(request.RetryAt > 0 ? "暂时无法传送，请稍后重试 /tp" : "传送没有收到回复，请重试");
+            ShowWarpNotice(request.RetryAt > 0 ? "暂时无法传送，请稍后重试 F3 或 /tp" : "传送没有收到回复，请重试");
         } else if (request.RetryScheduled && now >= request.RetryAt) SendWarpRequest(request);
     }
 

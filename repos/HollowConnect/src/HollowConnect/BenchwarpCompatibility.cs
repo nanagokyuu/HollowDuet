@@ -42,9 +42,7 @@ public sealed partial class CoopRuntime {
         var hero = HeroController.instance;
         if (!Connected || !Playable || emergencyBenchActive || BenchwarpStarting || Down || Resetting || Returning ||
             changingScene || Observing || BossSettlementPending || BossSequenceController.IsInSequence ||
-            NativeSceneLoad.GetValue(gm) != null || hero.cState.dead || IsHornetDeadNow() || hero.cState.hazardDeath ||
-            hero.cState.hazardRespawning || hero.cState.transitioning ||
-            hero.transitionState != GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION) {
+            NativeSceneLoad.GetValue(gm) != null || !IsLocalHeroStateReady(hero, requireControl: false)) {
             ShowWarpNotice("当前无法使用 Benchwarp，请等切图、救援或挑战结束");
             return;
         }

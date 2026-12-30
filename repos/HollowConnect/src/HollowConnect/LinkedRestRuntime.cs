@@ -31,7 +31,7 @@ public sealed partial class CoopRuntime {
     private LinkedRestKind LocalLinkedRest() {
         var hero = HeroController.instance;
         if (!LinkedHealthRuleEnabled || !Playable || Down || Observing || Resetting || Returning || changingScene || hero == null ||
-            hero.cState.dead || IsHornetDeadNow() || hero.cState.hazardDeath || hero.cState.hazardRespawning || hero.cState.transitioning ||
+            !IsLocalHeroStateReady(hero, requireControl: false) ||
             GameManager.instance.isPaused || Time.timeScale <= 0) return LinkedRestKind.None;
         var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
         var handle = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;

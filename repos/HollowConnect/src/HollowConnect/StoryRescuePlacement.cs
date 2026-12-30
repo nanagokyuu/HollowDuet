@@ -61,8 +61,7 @@ public sealed partial class CoopRuntime {
         if (hero == null || !Playable || Resetting || Returning || changingScene || GameManager.instance.isPaused) return;
         if (!Down) {
             var hornetActive = CoopContext.IsHornetActive?.Invoke() == true;
-            if (Time.unscaledTime < nextRescueSample || !IsLocalHeroControlReady(hero) ||
-                hero.cState.dead || IsHornetDeadNow() || hero.cState.transitioning || hero.cState.hazardDeath || hero.cState.hazardRespawning) return;
+            if (Time.unscaledTime < nextRescueSample || !IsLocalHeroStateReady(hero, requireControl: true)) return;
             nextRescueSample = Time.unscaledTime + .15f;
             var groundPos = hornetActive ? CoopContext.ActiveLocalHeroGroundPosition?.Invoke() : null;
             var position = (Vector2)(groundPos ?? ((UnityEngine.Component)hero).transform.position);

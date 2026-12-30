@@ -116,8 +116,7 @@ internal sealed class ResourceShareService : IDisposable {
         get {
             var hero = HeroController.instance; var gm = GameManager.instance;
             return hero != null && gm != null && hero.isHeroInPosition && !gm.IsInSceneTransition &&
-                !gm.isPaused && Time.timeScale > 0 && CoopRuntime.IsLocalHeroControlReady(hero) &&
-                !hero.cState.dead && Hkmp.CoopContext.IsHornetDead?.Invoke() != true && !hero.cState.hazardDeath && !hero.cState.hazardRespawning && !hero.cState.transitioning;
+                !gm.isPaused && Time.timeScale > 0 && CoopRuntime.IsLocalHeroStateReady(hero, requireControl: true);
         }
     }
     private static string NativeName(string name) => name != null && name.EndsWith("(Clone)", StringComparison.Ordinal)

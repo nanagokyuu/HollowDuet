@@ -35,6 +35,7 @@ public sealed class SceneTransitionModule : ModuleBase {
     // walk-out); route Hornet the same way even when HK drove the Knight through a normal gate, else RunEntry's door
     // walk-out walks/falls her off the arena platform.
     private bool dreamArrivalPending;
+    private bool dreamGateArrival;
     private bool dreamHeroPlaced;
     private bool dreamPending;
     private bool playingDreamArrival;
@@ -280,7 +281,7 @@ public sealed class SceneTransitionModule : ModuleBase {
 
 #if HK1512620
     private void OnSendHeroInPosition(Action<HeroController, bool> orig, HeroController self, bool forceDirect) {
-        if (HeroSwitch.HornetActive && !liftArrivalPending) SnapHornetToKnight(self);
+        if (HeroSwitch.HornetActive && !liftArrivalPending) SnapHornetToKnight(self, IsDreamGateArrival(self));
         orig(self, forceDirect);
     }
 #else
@@ -297,7 +298,7 @@ public sealed class SceneTransitionModule : ModuleBase {
         var knight = knightAwaitingPosition!;
         knight.heroInPosition -= OnKnightInPosition;
         knightAwaitingPosition = null;
-        if (HeroSwitch.HornetActive && !liftArrivalPending) SnapHornetToKnight(knight);
+        if (HeroSwitch.HornetActive && !liftArrivalPending) SnapHornetToKnight(knight, IsDreamGateArrival(knight));
     }
 #endif
 
@@ -314,6 +315,10 @@ public sealed class SceneTransitionModule : ModuleBase {
         if (HeroSwitch.HornetActive) dreamGateEntryPending = true;
     }
 
+    private bool IsDreamGateArrival(HeroController knight) =>
+        string.Equals(knight.GetEntryGateName(), "dreamGate", StringComparison.Ordinal) ||
+        (dreamArrivalPending && string.Equals(dreamGate, "dreamGate", StringComparison.Ordinal));
+
     // Per-frame from the driver: the two deferred waits with no clean event, HK placing the Knight (isHeroInPosition) and
     // the inert-Knight bottom-gate entry. Scene-change detection is event-driven (OnActiveSceneChanged -> ArmEntry).
     internal void Tick() {
@@ -325,19 +330,36 @@ public sealed class SceneTransitionModule : ModuleBase {
         if (!pendingSnap || !knight || !knight.isHeroInPosition) return;
 
         if (HeroSwitch.HornetActive && (dreamGateEntryPending || (dreamArrivalPending && !dreamReturnPending))) {
+            var isDreamGateWarp = IsDreamGateArrival(knight);
+            dreamGateArrival = isDreamGateWarp;
             // Dream arrival: warp her to the Knight's placed position + EnterSceneDreamGate (gravity off, no_input, no
             // door walk-out), HK's dream mechanism. The arrival-layer coroutine held her non-colliding until now;
             // dreamHeroPlaced flips it to restore the Player layer so she collides with the platform and stays.
-            SnapHornetToKnight(knight);
+            SnapHornetToKnight(knight, addFeetDelta: isDreamGateWarp);
             var hornet = HornetSpawner.Hornet;
             if (hornet) {
                 // HK's Dream Return FSM lays the Knight down on arrival through "door_dreamReturn" (in Godhome EnterHero
-                // swaps it for "door_dreamReturnGG*").
-                lieDownArrival = fromMaskBreak || knight.GetEntryGateName().StartsWith("door_dreamReturn", StringComparison.Ordinal);
+                // swaps it for "door_dreamReturnGG*"). Direct dreamGate arrivals never use Dream Return or Dream Entry.
+                lieDownArrival = !isDreamGateWarp &&
+                                 (fromMaskBreak || knight.GetEntryGateName().StartsWith("door_dreamReturn", StringComparison.Ordinal));
                 RegainForEntry(hornet);
                 hornet.ResetSceneExitedStates();
+                if (isDreamGateWarp) hornet.enterWithoutInput = false;
                 hornet.EnterSceneDreamGate();
-                StartCoroutine(lieDownArrival ? PlayLieDownArrival(hornet) : PlayDreamArrival(hornet));
+                if (isDreamGateWarp) {
+                    // Direct dreamGate travel (native Dreamgate or co-op teammate warp) has no Dream Entry / Dream Return
+                    // FSM in the target scene, even inside Godhome boss arenas where a dormant Dream Entry object exists.
+                    // Restore player collision, gravity, and full control immediately instead of stalling on PlayDreamArrival.
+                    hornet.gameObject.layer = playerLayer;
+                    hornet.AffectedByGravity(true);
+                    if (hornet.TryGetComponent<Rigidbody2D>(out var rb) && hornet.IsGravityApplied && rb.gravityScale <= Mathf.Epsilon)
+                        rb.gravityScale = hornet.DEFAULT_GRAVITY;
+                    hornet.RegainControl();
+                    hornet.StartAnimationControl();
+                    hornet.AcceptInput();
+                } else {
+                    StartCoroutine(lieDownArrival ? PlayLieDownArrival(hornet) : PlayDreamArrival(hornet));
+                }
             }
 
             dreamHeroPlaced = true;
@@ -356,6 +378,7 @@ public sealed class SceneTransitionModule : ModuleBase {
         dreamReturnPending = false;
         dreamGateEntryPending = false;
         dreamArrivalPending = false;
+        dreamGate = null;
     }
 
     // The dreamer mask-break cutscene keeps the Knight without input until it transitions back out. Hornet's entry and
@@ -375,6 +398,7 @@ public sealed class SceneTransitionModule : ModuleBase {
         // King's dream is the one not named "Dream...".
         dreamReturnPending = from.name is { } departed && (departed.StartsWith("Dream", StringComparison.Ordinal) || departed == "Grimm_Nightmare");
         fromMaskBreak = from.name == "Cutscene_Boss_Door";
+        dreamGateArrival = false;
         hkEntryFixed = false;
         cameraCaughtUp = false;
         // Leaving a dream scene leaves a white blanker faded in that HK's Knight-only Dream Return FSM would fade out.
@@ -388,7 +412,7 @@ public sealed class SceneTransitionModule : ModuleBase {
         if (from.name == to.name || liftArrivalPending) return;
         var knight = HeroController.UnsafeInstance;
         if (!knight) return;
-        SnapHornetToKnight(knight);
+        SnapHornetToKnight(knight, addFeetDelta: HeroSwitch.HornetActive && IsDreamGateArrival(knight));
         LogDebug($"set hornet entry to position {((UnityEngine.Component)knight).transform.position}");
     }
 
@@ -402,6 +426,9 @@ public sealed class SceneTransitionModule : ModuleBase {
         if (!hero) return false;
 
         hero.RelinquishControl();
+        hkEntryFixed = false;
+        cameraCaughtUp = false;
+        dreamGateArrival = false;
         liftArrivalPending = true;
         StartCoroutine(CompleteLiftArrival());
         LogDebug("lift arrival: relinquished control, letting the lift carry Hornet");
@@ -435,6 +462,8 @@ public sealed class SceneTransitionModule : ModuleBase {
         }
 
         if (hero) {
+            hero.cState.transitioning = false;
+            hero.transitionState = SHeroTransition.WAITING_TO_TRANSITION;
             hero.RegainControl();
             hero.AcceptInput();
             var gm = GameManager.UnsafeInstance;
@@ -447,13 +476,14 @@ public sealed class SceneTransitionModule : ModuleBase {
 
     // HK's EnterScene ends by calling gm.FinishedEnteringScene() (ENTERING_LEVEL -> PLAYING). A bottom gate ("up"
     // transition) ends at DROPPING_DOWN and only completes once the Knight physically lands, which the inert Knight
-    // (physics off) never does, so gameState sticks at ENTERING_LEVEL and every later gate's TryDoTransition bails. We
-    // finish it as his landing would, which also settles transitionState (HK camera reads the Knight's as the proxy; a
-    // stuck DROPPING_DOWN makes CameraTarget.ExitLockZone drop to FREE) and cState.transitioning. Once per scene.
+    // (physics off) never does. Hornet's own OnFinishedEnteringScene often flips gm.gameState to PLAYING before HK's
+    // EnterScene reaches DROPPING_DOWN, so accept both ENTERING_LEVEL and PLAYING; otherwise transitionState stays at
+    // DROPPING_DOWN, cState.transitioning stays true, and gm.HasFinishedEnteringScene stays false for good (blocking
+    // CameraTarget.ExitLockZone and co-op readiness checks). Once per scene.
     private void CompleteStuckHkVerticalEntry(HeroController? knight) {
         if (hkEntryFixed || !HeroSwitch.HornetActive || !knight || knight.enabled) return; // only the inert Knight
         var gm = GameManager.UnsafeInstance;
-        if (!gm || gm.gameState != GameState.ENTERING_LEVEL) return;
+        if (!gm || gm.gameState is not (GameState.ENTERING_LEVEL or GameState.PLAYING)) return;
         if (knight.transitionState != HeroTransitionState.DROPPING_DOWN) return;
         var gate = knight.sceneEntryGate;
         if (!gate || gate.GetGatePosition() != GatePosition.bottom) return;
@@ -492,10 +522,12 @@ public sealed class SceneTransitionModule : ModuleBase {
         Silksong::HeroInvincibilitySource.Remove(this);
     }
 
-    private static void SnapHornetToKnight(HeroController knight) {
+    private static void SnapHornetToKnight(HeroController knight, bool addFeetDelta = false) {
         var hornet = HornetSpawner.HornetRoot;
         if (!hornet) return;
-        hornet.transform.position = ((UnityEngine.Component)knight).transform.position;
+        var pos = ((UnityEngine.Component)knight).transform.position;
+        if (addFeetDelta) pos += new Vector3(0f, HeroTargetModule.FeetDelta(), 0f);
+        hornet.transform.position = pos;
         var rb = hornet.GetComponent<Rigidbody2D>();
         if (rb && rb.simulated) rb.SetVelocity(Vector2.zero);
     }
@@ -545,7 +577,7 @@ public sealed class SceneTransitionModule : ModuleBase {
 
         // A lie-down arrival returns control itself once she's up.
         if (!wasEnterWithoutInput || isMoveResume || !HeroSwitch.HornetActive || playingDreamArrival) return;
-        if (BossSceneController.IsBossScene) {
+        if (BossSceneController.IsBossScene && !dreamGateArrival) {
             LogDebug("skipped enterWithoutInput close: boss scene, its own Dream Entry FSM owns control");
             return;
         }
@@ -820,6 +852,7 @@ public sealed class SceneTransitionModule : ModuleBase {
     // fade it out + return control on arrival. Hornet lacks it; arm the fade-out (and capture the gate for a same-scene
     // re-entry HeroSwitch's name-change snap misses).
     private void ArmDreamArrival(GameManager.SceneLoadInfo info) {
+        dreamGate = null;
         if (!HeroSwitch.HornetActive) return;
         var vis = info.Visualization;
         if (vis != GameManager.SceneLoadVisualizations.Dream && vis != GameManager.SceneLoadVisualizations.GrimmDream && vis != GameManager.SceneLoadVisualizations.GodsAndGlory) return;
@@ -900,12 +933,16 @@ public sealed class SceneTransitionModule : ModuleBase {
     // Fall Catcher loops her).
     private void CompleteArrival() {
         var hero = HornetSpawner.Hornet;
+        var wasDreamGateArrival = dreamGateArrival;
+        dreamGateArrival = false;
         if (!hero) return;
         // With a real gate, RunEntry (EnterScene -> FinishedEnteringScene) owns the control-return; doing it here mid-entry
         // breaks its no_input door walk (she gets input+gravity and falls out of the arena, non-deterministically).
+        // Direct dreamGate arrivals already restored collision, gravity, animation, and input immediately in Tick(), so
+        // never override active gameplay 0.5s later; also skip while pendingSnap is still waiting for placement.
         // Boss scene: control return is owned by its own Dream Entry FSM; only the blanker fade + DREAM WAKE run.
         // PlayDreamArrival returns control itself once she's up.
-        if (!entryInProgress && !playingDreamArrival && !BossSceneController.IsBossScene) {
+        if (!pendingSnap && !wasDreamGateArrival && !entryInProgress && !playingDreamArrival && !BossSceneController.IsBossScene) {
             if (hero.transitionState == SHeroTransition.WAITING_TO_ENTER_LEVEL)
                 hero.transitionState = SHeroTransition.WAITING_TO_TRANSITION;
             hero.enterWithoutInput = false;
@@ -919,7 +956,7 @@ public sealed class SceneTransitionModule : ModuleBase {
         }
 
         PlayMakerFSM.BroadcastEvent("DREAM WAKE");
-        LogDebug($"completed dream arrival + DREAM WAKE (transitionState={hero.transitionState})");
+        LogDebug($"completed dream arrival + DREAM WAKE (transitionState={hero.transitionState}, dreamGate={wasDreamGateArrival})");
     }
 
     // Its FSMs restart on enable, back to clear: switched off for good, later cutscenes' white fades never show.

@@ -23,11 +23,14 @@ public sealed partial class CoopRuntime {
         // or replay a remote AI state when finishing a teammate arrival.
         if (terminal == null || terminal.Transitions.Length != 0 || terminal.Actions.Length == 0 ||
             terminal.Actions.Any(a => !(a is SendMessage || a is ActivateGameObject || a is SetPlayerDataBool))) return false;
+        var activeHero = Hkmp.CoopContext.ActiveLocalHero?.Invoke();
         foreach (var action in terminal.Actions) {
-            if (action is SendMessage send &&
-                (intro.Fsm.GetOwnerDefaultTarget(send.gameObject) != HeroController.instance.gameObject ||
-                 !(send.functionCall.FunctionName == "FaceLeft" || send.functionCall.FunctionName == "RegainControl" ||
-                   send.functionCall.FunctionName == "StartAnimationControl"))) return false;
+            if (action is SendMessage send) {
+                var target = intro.Fsm.GetOwnerDefaultTarget(send.gameObject);
+                if ((target != HeroController.instance.gameObject && (activeHero == null || target != activeHero)) ||
+                    !(send.functionCall.FunctionName == "FaceLeft" || send.functionCall.FunctionName == "RegainControl" ||
+                      send.functionCall.FunctionName == "StartAnimationControl")) return false;
+            }
             if (action is ActivateGameObject active && (active.activate.Value ||
                 !(intro.Fsm.GetOwnerDefaultTarget(active.gameObject)?.name is "Intro Wall" or "CamLock Intro"))) return false;
             if (action is SetPlayerDataBool pause && (pause.boolName.Value != "disablePause" || pause.value.Value)) return false;

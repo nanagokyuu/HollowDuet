@@ -53,6 +53,8 @@ public static class CoopContext {
     public static Action<UnityEngine.Vector3> OnLocalHeroWarped;
     // 参数: (targetGo, damageDealt, attackType, direction, multiplier, magnitudeMultiplier, isExtraDamage) -> 是否已作为非权威客户端副本命中转发
     public static Func<UnityEngine.GameObject, int, int, float, float, float, bool, bool> TryForwardClientEntityHit;
+    public static Func<bool> IsHornetStateReady;
+    public static Func<bool> IsHornetHazardRespawning;
     public static Func<bool> IsHornetControlReady;
     public static Func<bool> IsHornetOnGround;
     public static Action<bool> SetLocalHeroControlLocked;

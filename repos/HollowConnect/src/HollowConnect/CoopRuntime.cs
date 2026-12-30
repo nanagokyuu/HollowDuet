@@ -124,10 +124,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             var hero = HeroController.UnsafeInstance;
             return Playable && hero != null && !SceneUtil.IsNonGameplayScene(UnitySceneManager.GetActiveScene().name) &&
                 !Down && !Resetting && !Returning && !changingScene && !Observing && !BenchwarpStarting &&
-                IsLocalHeroControlReady(hero) &&
-                !hero.cState.dead && !IsHornetDeadNow() && !hero.cState.hazardDeath &&
-                !hero.cState.hazardRespawning && !hero.cState.transitioning &&
-                hero.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
+                IsLocalHeroStateReady(hero, requireControl: true) &&
                 !GameManager.instance.isPaused && Time.timeScale > 0;
         }
     }
@@ -373,7 +370,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         CoopContext.BossDamage = ReportBossDamage;
         RegisterDamageRanking();
         CoopContext.FinishRadianceIntro = scene => Playable && !Down && !Resetting && !Returning &&
-            HeroController.instance.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION && FinishRadianceWarpPresentation(scene);
+            IsLocalHeroStateReady(HeroController.instance, requireControl: false) &&
+            FinishRadianceWarpPresentation(scene);
         map.Register();
         RegisterBenchwarp();
         On.HeroController.Die += OnDie;
@@ -1033,8 +1031,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         var camera = GameCameras.instance?.cameraController;
         // Observation has its own noncombat protection. Keep the ordinary
         // entry grace independent so it is not restarted by our input lock.
-        var ready = Playable && hero != null && !changingScene && !Down && !Resetting && !Returning && (IsLocalHeroControlReady(hero) || Observing) &&
-            !hero.cState.dead && !IsHornetDeadNow() && !hero.cState.transitioning && hero.transitionState == GlobalEnums.HeroTransitionState.WAITING_TO_TRANSITION &&
+        var ready = Playable && hero != null && !changingScene && !Down && !Resetting && !Returning &&
+            IsLocalHeroStateReady(hero, requireControl: !Observing) &&
             Time.timeScale > 0 && camera != null && camera.mode != CameraController.CameraMode.FROZEN &&
             api.ClientManager is Hkmp.Game.Client.ClientManager manager && manager.SceneSnapshotReady;
         return entryProtection.Update(ready, Time.unscaledTime);
@@ -1114,7 +1112,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
     internal bool CanDreamNail(ushort id) {
         if (id == LocalId || !Connected || !Playable || Down || Resetting || Returning || Observing ||
             changingScene || GameManager.instance.isPaused || !PlayerData.instance.GetBool("hasDreamNail") ||
-            HeroController.instance.cState.dead || IsHornetDeadNow() || HeroController.instance.cState.hazardDeath || HeroController.instance.cState.hazardRespawning) return false;
+            IsLocalHeroDeadOrHazard(HeroController.instance)) return false;
         var target = PlayerObject(id);
         return target != null && target.activeInHierarchy && Peers.TryGetValue(id, out var peer) &&
             peer.Life == Life.Alive && peer.State != null && peer.State.IsReady &&
