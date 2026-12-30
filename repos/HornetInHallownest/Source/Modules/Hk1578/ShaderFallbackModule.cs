@@ -13,6 +13,7 @@ namespace HornetInHallownest.Modules.Hk1578;
 // loaded from a Silksong bundle is replaced by HK's same-named shader or a generic stand-in; masking shaders have no
 // stand-in and become transparent. Patches Material assets, so prefabs are fixed before they're ever instantiated.
 public sealed class ShaderFallbackModule : ModuleBase {
+    private static ShaderFallbackModule? instance;
     private readonly HashSet<int> foreignShaders = [];
     private readonly HashSet<string> scannedBundles = [];
     private readonly HashSet<int> checkedMaterials = [];
@@ -30,6 +31,7 @@ public sealed class ShaderFallbackModule : ModuleBase {
     public override string Id => "shader-fallback";
 
     public override void Initialize() {
+        instance = this;
         // Opened before this module: the resources bundle.
         foreach (var bundle in AssetBundle.GetAllLoadedAssetBundles()) Scan(bundle);
         foreach (var shader in Resources.FindObjectsOfTypeAll<Shader>())
@@ -70,7 +72,14 @@ public sealed class ShaderFallbackModule : ModuleBase {
         Application.onBeforeRender += RescanIfNeeded;
     }
 
-    protected override void OnDeinitialize() => Application.onBeforeRender -= RescanIfNeeded;
+    protected override void OnDeinitialize() {
+        if (ReferenceEquals(instance, this)) instance = null;
+        Application.onBeforeRender -= RescanIfNeeded;
+    }
+
+    internal static void EnsureMaterialsFixed(GameObject? go) {
+        if (go) instance?.CheckGameObject(go!);
+    }
 
     private AssetBundle? OnGetAssetBundle(Func<AssetBundleResource, AssetBundle?> orig, AssetBundleResource self) {
         var bundle = orig(self);
@@ -129,6 +138,17 @@ public sealed class ShaderFallbackModule : ModuleBase {
         foreach (var renderer in go.GetComponentsInChildren<Renderer>(true))
             foreach (var mat in renderer.sharedMaterials)
                 Check(mat);
+        // Inactive static tk2dBaseSprite prefabs may not populate renderer.sharedMaterials until Awake builds the mesh.
+        foreach (var sprite in go.GetComponentsInChildren<tk2dBaseSprite>(true)) {
+            var col = sprite ? sprite.Collection : null;
+            if (col && checkedObjects.Add(col.GetInstanceID()))
+                foreach (var mat in col.materials)
+                    Check(mat);
+            var inst = col ? col.inst : null;
+            if (inst && checkedObjects.Add(inst.GetInstanceID()))
+                foreach (var mat in inst.materials)
+                    Check(mat);
+        }
         // A clip from another sprite collection switches the renderer to that collection's material.
         foreach (var animator in go.GetComponentsInChildren<tk2dSpriteAnimator>(true)) {
             var library = animator.Library;

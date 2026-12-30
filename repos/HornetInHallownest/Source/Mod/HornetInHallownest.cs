@@ -83,7 +83,7 @@ public class HornetInHallownest() : Mod("HornetInHallownest"),
         var currentOpenTools = globalSettings.Controls.OpenTools;
         if (!string.IsNullOrEmpty(currentOpenTools) &&
             !toolChoices.Exists(v => string.Equals(v, currentOpenTools, StringComparison.OrdinalIgnoreCase))) {
-            toolChoices.Add(currentOpenTools);
+            toolChoices.Add(currentOpenTools!);
         }
 
         return [
@@ -112,6 +112,18 @@ public class HornetInHallownest() : Mod("HornetInHallownest"),
                 s => s.KnightHeight, (s, v) => s.KnightHeight = v, HornetSpawner.ApplyColliderHeight),
             GetBoolMenu("Lore Accurate Hornet", "Double all damage taken by Hornet.",
                 s => s.LoreAccurateHornet, (s, v) => s.LoreAccurateHornet = v, () => { }),
+#if HK1578
+            new IMenuMod.MenuEntry {
+                Name = "Remote Hornet tools",
+                Description = "Off: hidden. Clean: show tool bodies (Cogfly, Tacks, Pins, Voltvessel/Pimpillo body) without lightning/explosion clutter. Full: all tool effects.",
+                Values = [ "Off", "Clean", "Full" ],
+                Saver = opt => {
+                    globalSettings.RemoteHornetTools = Math.Max(0, Math.Min(2, opt));
+                    global::HornetInHallownest.Modules.Hkmp.HkmpModule.RefreshRemoteToolsMode();
+                },
+                Loader = () => Math.Max(0, Math.Min(2, globalSettings.RemoteHornetTools)),
+            },
+#endif
         ];
     }
 

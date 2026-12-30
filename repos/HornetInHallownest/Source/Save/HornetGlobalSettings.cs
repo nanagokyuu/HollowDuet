@@ -28,6 +28,10 @@ public sealed class HornetGlobalSettings {
     // Double all damage taken while controlling Hornet.
     public bool LoreAccurateHornet;
 
+    // How remote Hornet players' thrown tools are displayed locally (HKMP 1.5.78):
+    // 0 = Off, 1 = Clean (tool bodies only; hides lightning/explosion clutter), 2 = Full (all synced tool effects).
+    public int RemoteHornetTools = 1;
+
     // When true, switching will keep both the Knight and Hornet active and controllable, however only the "primary"
     // target will be able to interact, get targeted by enemies, show HUD, etc.
     public bool BothActive;

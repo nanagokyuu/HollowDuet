@@ -299,7 +299,7 @@ internal sealed class HkmpLink : IHkmpLink {
         if (!animator) return null;
         var name = player.PlayerContainer.transform.Find(UsernameObjectName);
         var effects = new RemoteEffects(player.PlayerObject.transform, HornetSpawner.HeroPrefab.transform);
-        var projectiles = new RemoteProjectiles(projectileCatalog);
+        var projectiles = new RemoteProjectiles(projectileCatalog, CurrentRemoteToolsMode());
         if (hiddenRemotePlayers.Contains(playerId)) {
             effects.SetHidden(true);
             projectiles.SetHidden(true);
@@ -357,6 +357,21 @@ internal sealed class HkmpLink : IHkmpLink {
             if (ReferenceEquals(remote.PlayerObject, playerObject))
                 return true;
         return false;
+    }
+
+    public void RefreshRemoteToolsMode() {
+        var mode = CurrentRemoteToolsMode();
+        foreach (var remote in remoteHornets.Values)
+            remote.Projectiles.SetDisplayMode(mode);
+    }
+
+    private static RemoteToolsMode CurrentRemoteToolsMode() {
+        var raw = HornetInHallownest.LoadedInstance?.GlobalSettings.RemoteHornetTools ?? 1;
+        return raw switch {
+            0 => RemoteToolsMode.Off,
+            2 => RemoteToolsMode.Full,
+            _ => RemoteToolsMode.Clean
+        };
     }
 
     private void SetRemoteHeroHidden(ushort playerId, bool hidden) {
