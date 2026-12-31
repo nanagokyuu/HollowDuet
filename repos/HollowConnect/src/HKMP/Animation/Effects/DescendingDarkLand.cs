@@ -56,18 +56,21 @@ internal class DescendingDarkLand : DamageAnimationEffect {
         quakeSlam.SetActive(true);
         quakeSlam.layer = 9;
 
+        QuakeBossTrigger.ActivateQuakeHitboxes(quakeSlam);
+        QuakeBossTrigger.NotifyAuthorityQuakeImpact(playerObject, isDark: true);
+
         var hitL = quakeSlam.FindGameObjectInChildren("Hit L");
-        hitL.layer = 17;
         var hitR = quakeSlam.FindGameObjectInChildren("Hit R");
-        hitR.layer = 17;
-        
+
         // If PvP is enabled add a DamageHero component to both hitbox sides
         var damage = ServerSettings.DescendingDarkDamage;
 
         if (ServerSettings.IsPvpEnabled && ShouldDoDamage && damage != 0) {
-            hitL.AddComponent<DamageHero>().damageDealt = damage;
-            hitR.AddComponent<DamageHero>().damageDealt = damage;
+            if (hitL != null) hitL.AddComponent<DamageHero>().damageDealt = damage;
+            if (hitR != null) hitR.AddComponent<DamageHero>().damageDealt = damage;
         }
+
+        QuakeBossTrigger.DisableQuakeHitboxesAfterDelay(quakeSlam);
 
         // The FSM has a Wait action of 0.75 as a fallback for when the animationTrigger is not called.
         // It should be called at the 8th frame in the animation, which at 20 fps means 8/20 = 0.4s
@@ -92,19 +95,21 @@ internal class DescendingDarkLand : DamageAnimationEffect {
         qMega.SetActive(true);
         qMega.layer = 9;
 
+        QuakeBossTrigger.ActivateQuakeHitboxes(qMega);
+        QuakeBossTrigger.NotifyAuthorityQuakeImpact(playerObject, isDark: true);
+
         // Play the Q Mega animation from the first frame
         qMega.GetComponent<tk2dSpriteAnimator>().PlayFromFrame(0);
 
-        // Enable the correct layer
         var qMegaHitL = qMega.FindGameObjectInChildren("Hit L");
-        qMegaHitL.layer = 17;
         var qMegaHitR = qMega.FindGameObjectInChildren("Hit R");
-        qMegaHitR.layer = 17;
 
         if (ServerSettings.IsPvpEnabled && ShouldDoDamage && damage != 0) {
-            qMegaHitL.AddComponent<DamageHero>().damageDealt = damage;
-            qMegaHitR.AddComponent<DamageHero>().damageDealt = damage;
+            if (qMegaHitL != null) qMegaHitL.AddComponent<DamageHero>().damageDealt = damage;
+            if (qMegaHitR != null) qMegaHitR.AddComponent<DamageHero>().damageDealt = damage;
         }
+
+        QuakeBossTrigger.DisableQuakeHitboxesAfterDelay(qMega);
 
         // Wait a second
         yield return new WaitForSeconds(1.0f);

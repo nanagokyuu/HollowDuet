@@ -58,6 +58,7 @@ public static class CoopContext {
     public static Func<bool> IsHornetControlReady;
     public static Func<bool> IsHornetOnGround;
     public static Action<bool> SetLocalHeroControlLocked;
+    public static Action<bool> SendLocalHeroRoarEvent;
     public static Func<bool> IsCoopHeroSwitchBlocked;
     public static Func<UnityEngine.GameObject, int, bool> TryApplyLocalExtraDamage;
     public static Func<UnityEngine.Vector3?> ActiveLocalHeroGroundPosition;

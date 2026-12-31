@@ -17,6 +17,7 @@ namespace Hkmp.Game.Client.Entity;
 // revival or authority transfer. GetHero and story/reward actions stay native.
 internal static class BossTargeting {
     private static readonly List<ILHook> Hooks = new();
+    private static Hook alertRangeHook;
 
     internal static void Register() {
         if (Hooks.Count != 0) return;
@@ -52,6 +53,9 @@ internal static class BossTargeting {
             Add(typeof(IdleBuzzV3), "OnEnter", "target");
             Add(typeof(IdleBuzzV3), "DoBuzz", "target");
             On.HealthManager.TakeDamage += OomaHit;
+            TryAddAlertRangeHook();
+            TryAddBossTriggerHooks(typeof(Trigger2dEvent));
+            TryAddBossTriggerHooks(typeof(SendTrigger2DEventByName));
         } catch {
             Unregister();
             throw;
@@ -60,6 +64,8 @@ internal static class BossTargeting {
 
     internal static void Unregister() {
         On.HealthManager.TakeDamage -= OomaHit;
+        alertRangeHook?.Dispose();
+        alertRangeHook = null;
         foreach (var hook in Hooks) hook.Dispose();
         Hooks.Clear();
     }
@@ -81,6 +87,126 @@ internal static class BossTargeting {
             }
             if (count == 0) throw new InvalidOperationException("No boss target reads found: " + target);
         }));
+    }
+
+    private static void TryAddAlertRangeHook() {
+        try {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            // Current HK builds expose IsHeroInRange as a property getter.
+            var alertRangeMethod = typeof(AlertRange).GetMethod("IsHeroInRange", flags) ??
+                typeof(AlertRange).GetMethod("get_IsHeroInRange", flags);
+            if (alertRangeMethod == null || alertRangeMethod.ReturnType != typeof(bool) ||
+                alertRangeMethod.GetParameters().Length != 0) return;
+            alertRangeHook = new Hook(alertRangeMethod,
+                (Func<Func<AlertRange, bool>, AlertRange, bool>)AlertRangeHeroInRange);
+        } catch {
+            // Range checks retain their native behavior if this HK build cannot be detoured.
+            alertRangeHook?.Dispose();
+            alertRangeHook = null;
+        }
+    }
+
+    private static void TryAddBossTriggerHooks(Type actionType) {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        foreach (var methodName in new[] { "DoTriggerEnter2D", "DoTriggerStay2D", "DoTriggerExit2D" }) {
+            try {
+                var method = actionType.GetMethod(methodName, flags);
+                if (method == null) continue;
+                var parameters = method.GetParameters();
+                if (parameters.Length != 1 || parameters[0].ParameterType != typeof(Collider2D)) continue;
+                Hooks.Add(new ILHook(method, il => {
+                    var cursor = new ILCursor(il);
+                    while (cursor.TryGotoNext(MoveType.After, i =>
+                        (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) && i.Operand is MethodReference m &&
+                        m.Name == "get_tag" &&
+                        (m.DeclaringType.FullName == typeof(GameObject).FullName ||
+                         m.DeclaringType.FullName == typeof(UnityEngine.Component).FullName))) {
+                        cursor.Emit(OpCodes.Ldarg_0);
+                        cursor.Emit(OpCodes.Ldarg_1);
+                        cursor.EmitDelegate<Func<string, FsmStateAction, Collider2D, string>>(ResolveBossTriggerTag);
+                    }
+                    cursor.Index = 0;
+                    while (cursor.TryGotoNext(MoveType.After, i =>
+                        (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) && i.Operand is MethodReference m &&
+                        m.Name == "CompareTag" &&
+                        (m.DeclaringType.FullName == typeof(GameObject).FullName ||
+                         m.DeclaringType.FullName == typeof(UnityEngine.Component).FullName))) {
+                        cursor.Emit(OpCodes.Ldarg_0);
+                        cursor.Emit(OpCodes.Ldarg_1);
+                        cursor.EmitDelegate<Func<bool, FsmStateAction, Collider2D, bool>>(ResolveBossTriggerCompareTag);
+                    }
+                }));
+            } catch {
+                // Keep native trigger behavior if a specific action variant differs.
+            }
+        }
+    }
+
+    private static string ResolveBossTriggerTag(string original, FsmStateAction action, Collider2D collider) {
+        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || CoopContext.Resetting || collider == null ||
+            collider.gameObject.layer != 9) return original;
+        var entity = EntityReferences.Owner(action?.Fsm?.GameObject);
+        if (entity == null || !entity.IsNativeAuthority || !entity.BossTargetScope ||
+            EntityReferences.IsReplica(action.Fsm.GameObject)) return original;
+        var target = Target(entity, false);
+        if (target == null) return original;
+        if (collider.gameObject == target || collider.transform.IsChildOf(target.transform)) return "Player";
+        if (IsLocalHero(collider.gameObject)) return "";
+        return original;
+    }
+
+    private static bool ResolveBossTriggerCompareTag(bool original, FsmStateAction action, Collider2D collider) {
+        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || CoopContext.Resetting || collider == null ||
+            collider.gameObject.layer != 9) return original;
+        var entity = EntityReferences.Owner(action?.Fsm?.GameObject);
+        if (entity == null || !entity.IsNativeAuthority || !entity.BossTargetScope ||
+            EntityReferences.IsReplica(action.Fsm.GameObject)) return original;
+        var target = Target(entity, false);
+        if (target == null) return original;
+        var isTarget = collider.gameObject == target || collider.transform.IsChildOf(target.transform);
+        if (isTarget) return true;
+        if (IsLocalHero(collider.gameObject)) return false;
+        return original;
+    }
+
+    private static bool AlertRangeHeroInRange(Func<AlertRange, bool> orig, AlertRange self) {
+        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || CoopContext.Resetting) return orig(self);
+        var entity = EntityReferences.Owner(self.gameObject);
+        if (entity == null || !entity.IsNativeAuthority || !entity.BossTargetScope ||
+            EntityReferences.IsReplica(self.gameObject)) return orig(self);
+        var target = Target(entity, false);
+        if (target == null || IsLocalHero(target)) return orig(self);
+        var position = target.transform.position;
+        var colliders = self.GetComponents<Collider2D>();
+        var hasEnabledCollider = false;
+        foreach (var collider in colliders) {
+            if (!collider.enabled) continue;
+            hasEnabledCollider = true;
+            if (collider.OverlapPoint(position)) return true;
+        }
+        if (hasEnabledCollider) return false;
+        foreach (var collider in colliders) {
+            if (collider.bounds.Contains(position)) return true;
+        }
+        return false;
+    }
+
+    internal static void CollectActiveBossTargets(Dictionary<ushort, int> targetCounts) {
+        targetCounts.Clear();
+        if (EntityReferences.Entities == null) return;
+        var session = CoopContext.BossTargetSession?.Invoke() ?? "";
+        var epoch = CoopContext.Epoch;
+        foreach (var entity in EntityReferences.Entities.Values) {
+            if (!BossDefeatSignals.IsBoss(entity.Type)) continue;
+            var body = entity.IsNativeAuthority ? entity.Object.Host : entity.Object.Client;
+            if (body == null || !body.activeInHierarchy) continue;
+            if (body.GetComponent<HealthManager>() is { } health && (health.isDead || health.hp <= 0)) continue;
+            var choice = BossTargetCommitment.Decode(entity.BossTargetReceipt?.Value, session, epoch);
+            if (choice.Player < 0 || choice.Player > ushort.MaxValue) continue;
+            var id = (ushort)choice.Player;
+            targetCounts.TryGetValue(id, out var count);
+            targetCounts[id] = count + 1;
+        }
     }
 
     internal static bool IsLocalHero(GameObject go) {
@@ -167,10 +293,16 @@ internal static class BossTargeting {
     }
 
     internal static void StateEntered(Entity entity, FsmState state) {
-        if (CoopContext.FlexibleBossTargetingOn?.Invoke() == true && entity.IsNativeAuthority &&
-            ReferenceEquals(state.Fsm, entity.BossTargetControl) &&
-            (BossTargetCommitment.IsDecisionState(state.Name) ||
-             (entity.Type == EntityType.Grimm || entity.Type == EntityType.NightmareKingGrimm) && state.Name == "Move Choice")) Target(entity, true);
+        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || !entity.IsNativeAuthority ||
+            !ReferenceEquals(state.Fsm, entity.BossTargetControl)) return;
+        var decision = BossTargetCommitment.IsDecisionState(state.Name);
+        // For Grimm/NKG, generic names such as Aim or Recover can be mid-attack.
+        // Preserve their original neutral boundaries and add only the two clean
+        // pre-attack choices; FB Antic, Firebat 1..4, FB Hero, etc. never switch.
+        if (entity.Type is EntityType.Grimm or EntityType.NightmareKingGrimm)
+            decision = decision && (state.Name is "Idle" or "Idle 2" or "Idle 3" or "Chase" or
+                "Chase Hero" or "Chase Air" or "Chase Ground" or "Move Choice" or "Tele Out");
+        if (decision) Target(entity, true);
     }
 
     private static GameObject Target(Entity entity, bool decisionBoundary) {

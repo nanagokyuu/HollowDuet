@@ -51,14 +51,20 @@ public sealed partial class CoopRuntime {
             var target = BossTargetObject(id);
             if (target == null) return;
             var distance = Distance(target);
-            if (distance < bestDistance || distance == bestDistance && id < bestId) {
+            if (bestId < 0 || distance < bestDistance || distance == bestDistance && id < bestId) {
                 bestId = id; bestDistance = distance;
             }
         }
         Consider(LocalId);
         foreach (var id in Peers.Keys) Consider(id);
-        // Compare squared distances: a challenger must be at least 25% closer.
-        return current != null && bestId != currentId && bestDistance > Distance(current) * .75f * .75f ? currentId : bestId;
+        if (bestId < 0) return current != null ? currentId : -1;
+        // A dead or departed target must never keep the boss committed.
+        if (current == null) return bestId;
+        // Teleports can leave an inactive body or a stale, extreme position.
+        // At those boundaries, accept the new closest target without stickiness.
+        if (!boss.activeInHierarchy || Mathf.Abs(origin.x) > 1000f || Mathf.Abs(origin.y) > 1000f) return bestId;
+        // Compare squared distances: a challenger must be at least 15% closer.
+        return bestId != currentId && bestDistance > Distance(current) * .85f * .85f ? currentId : bestId;
     }
 
     private GameObject NearestEnemyTarget(GameObject enemy) {

@@ -466,6 +466,15 @@ public sealed class DeathModule : ModuleBase {
         knight.EnterWithoutInput(true);
 
         var fromScene = hkGm.GetSceneNameString();
+        try {
+            if (BossSequenceController.IsInSequence) {
+                BossSequenceController.RestoreBindings();
+                BossSequenceController.Reset();
+                PlayerData.instance.SetVariable<BossSequenceController.BossSequenceData>("currentBossSequence", null);
+            }
+        } catch (System.Exception e) {
+            Log.Error($"[Death] Pantheon reset before dream return failed: {e}");
+        }
         hkGm.BeginSceneTransition(new GameManager.SceneLoadInfo {
             SceneName = returnScene,
             EntryGateName = "door_dreamReturn",

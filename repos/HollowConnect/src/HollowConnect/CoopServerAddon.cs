@@ -464,8 +464,14 @@ public sealed partial class CoopServerAddon : ServerAddon {
             !string.IsNullOrEmpty(target.Scene) && SceneUtil.IsNonGameplayScene(target.Scene)) {
             Deny(WarpResult.TargetBusy); return;
         }
-        if (requester.Life == Life.Loading || target.Life == Life.Loading || now - target.Seen > 1.5 ||
-            string.IsNullOrEmpty(target.Scene) || !destinations.TryGetValue(target.Id, out var destination) || !destination.IsReady) {
+        var hasDestination = destinations.TryGetValue(target.Id, out var destination);
+        var destinationReady = hasDestination && destination.IsReady;
+        var seenAge = now - target.Seen;
+        if (requester.Life == Life.Loading || target.Life == Life.Loading || seenAge > 1.5 ||
+            string.IsNullOrEmpty(target.Scene) || !hasDestination || !destinationReady) {
+            Hkmp.Logging.Logger.Info("HollowConnect warp TryAgain: requesterLife=" + requester.Life +
+                " targetLife=" + target.Life + " targetScene=" + target.Scene + " hasDest=" + hasDestination +
+                " destReady=" + destinationReady + " seenAge=" + seenAge);
             Deny(WarpResult.TryAgain); return;
         }
         if (Send(requester.Id, new Message { Kind = Kind.Warp, Target = target.Id, Serial = request.Serial,

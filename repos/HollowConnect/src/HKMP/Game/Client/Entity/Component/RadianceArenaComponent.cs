@@ -20,12 +20,13 @@ internal sealed class RadianceArenaComponent : EntityComponent {
     private Dictionary<string, bool> received;
     private float next;
     private bool cameraPending;
-    private readonly PlayMakerFSM intro;
+    private readonly PlayMakerFSM intro, control;
     private bool previousStarted, receivedStarted, introFinished;
 
     public RadianceArenaComponent(NetClient client, ulong id, HostClientPair<GameObject> objects) : base(client, id, objects) {
         arena = objects.Host == null ? null : objects.Host.transform.parent;
         intro = arena == null ? null : arena.gameObject.LocateMyFSM("Control");
+        control = objects.Host == null ? null : objects.Host.GetComponents<PlayMakerFSM>().FirstOrDefault(f => f.FsmName == "Control");
         Bind();
         MonoBehaviourUtil.Instance.OnUpdateEvent += Tick;
     }
@@ -70,7 +71,11 @@ internal sealed class RadianceArenaComponent : EntityComponent {
             return;
         }
         var count = 0;
-        var started = intro != null && (intro.ActiveStateName == "Battle Start" || intro.ActiveStateName == "Refight");
+        var controlState = control == null ? null : control.ActiveStateName;
+        var combatStarted = GameObject.Host != null && GameObject.Host.activeInHierarchy && control != null && control.Fsm.Started &&
+            !string.IsNullOrEmpty(controlState) && controlState is not ("Init" or "Dormant" or "Sleep" or "Wait" or
+                "First Tele" or "Appear" or "Roar" or "Roar End" or "Title" or "Arena");
+        var started = intro != null && (intro.ActiveStateName == "Battle Start" || intro.ActiveStateName == "Refight") || combatStarted;
         var changed = started != previousStarted;
         foreach (var pair in targets) {
             if (pair.Value == null) continue;
@@ -105,8 +110,14 @@ internal sealed class RadianceArenaComponent : EntityComponent {
         if (!cameraPending) return;
         var hero = HeroController.instance;
         var camera = GameCameras.instance?.cameraController;
-        if (hero == null || camera == null || !hero.acceptingInput || hero.controlReqlinquished ||
-            hero.cState.hazardDeath || hero.cState.hazardRespawning || camera.mode == CameraController.CameraMode.FROZEN) return;
+        var hornet = CoopContext.IsHornetActive?.Invoke() == true;
+        var activeHero = hornet ? CoopContext.ActiveLocalHero?.Invoke() : hero == null ? null : hero.gameObject;
+        var controlReady = hornet
+            ? CoopContext.IsHornetControlReady?.Invoke() == true
+            : hero != null && hero.acceptingInput && !hero.controlReqlinquished;
+        if (activeHero == null || camera == null || !controlReady ||
+            !hornet && (hero.cState.hazardDeath || hero.cState.hazardRespawning) ||
+            camera.mode == CameraController.CameraMode.FROZEN) return;
         // A disabled lock can remain in CameraController's list after a warp.
         // Reconcile once at this hero's position. Never copy the authority's
         // position/current lock, run a boss FSM, or start repeated camera tweens.
@@ -114,7 +125,7 @@ internal sealed class RadianceArenaComponent : EntityComponent {
         if (locks != null)
             foreach (var area in locks.ToArray()) if (area != null) camera.ReleaseLock(area);
         var areas = arena.GetComponentsInChildren<CameraLockArea>(false).Where(a => a.isActiveAndEnabled &&
-            a.GetComponents<Collider2D>().Any(c => c.enabled && c.OverlapPoint(((UnityEngine.Component)hero).transform.position)))
+            a.GetComponents<Collider2D>().Any(c => c.enabled && c.OverlapPoint(activeHero.transform.position)))
             .OrderBy(a => a.maxPriority).ToArray();
         foreach (var area in areas) camera.LockToArea(area);
         camera.SetMode(areas.Length == 0 ? CameraController.CameraMode.FOLLOWING : CameraController.CameraMode.LOCKED);

@@ -128,6 +128,15 @@ public sealed partial class CoopRuntime : MonoBehaviour {
                 !GameManager.instance.isPaused && Time.timeScale > 0;
         }
     }
+    private bool CanReceiveWarp {
+        get {
+            var hero = HeroController.UnsafeInstance;
+            return Playable && hero != null && !SceneUtil.IsNonGameplayScene(UnitySceneManager.GetActiveScene().name) &&
+                !Down && !Resetting && !Returning && !changingScene && !Observing && !BenchwarpStarting &&
+                IsLocalHeroStateReady(hero, requireControl: false) &&
+                !GameManager.instance.isPaused && Time.timeScale > 0;
+        }
+    }
 
     internal string RequestTeammateWarp(string targetName) {
         if (!Connected) return "请先加入联机房间";
@@ -617,20 +626,13 @@ public sealed partial class CoopRuntime : MonoBehaviour {
                         landing = TryWarpLanding(DeathPosition, deathScene, out var supported)
                             ? new Vector3(supported.x, supported.y, DeathPosition.z) : FindRescuePosition(rescued);
                     }
+                    if (!landing.HasValue && IsGodhomeRescueScene()) landing = DeathPosition;
                     if (!landing.HasValue) {
-                        if (!IsGodhomeRescueScene()) {
-                            // Keep this accepted death's identity while the
-                            // server transitions its Alive row to Returning.
-                            giveUpRequested = true;
-                            Send(new Message { Kind = Kind.RescueUnavailable, Serial = downSerial, Aux = m.Aux, Scene = deathScene });
-                            Notice("地形已无法承载复活，正在返回自己的复活点…");
-                            break;
-                        }
-                        // The server has accepted the old episode. Advertise a
-                        // fresh Down before using its existing personal-return
-                        // protocol; retain the original native death context.
-                        downSerial++;
-                        SendDown(); RequestPersonalReturn();
+                        // Keep this accepted death's identity while the
+                        // server transitions its Alive row to Returning.
+                        giveUpRequested = true;
+                        Send(new Message { Kind = Kind.RescueUnavailable, Serial = downSerial, Aux = m.Aux, Scene = deathScene });
+                        Notice("地形已无法承载复活，正在返回自己的复活点…");
                         break;
                     }
                     ((UnityEngine.Component)rescued).transform.position = landing.Value;
@@ -908,7 +910,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             LinkedRestEpoch = linkedRestEpoch,
             Target = LinkedHealthRuleEnabled ? (ushort)0 : LocalStatusMasks(pd),
             X = pos.x, Y = pos.y, HasMap = hasMap, MapX = hasMap ? location.x : 0, MapY = hasMap ? location.y : 0,
-            IsReady = CanStartWarp, Key = pd.GetString("respawnScene") ?? "",
+            IsReady = CanReceiveWarp, Key = pd.GetString("respawnScene") ?? "",
             Name = pd.GetString("respawnMarkerName") ?? "", Value = pd.GetInt("respawnType") };
         if (!BossTravel.Capture(message)) message.IsReady = false;
         if (LinkedHealthRuleEnabled && (!Playable || changingScene || SceneUtil.IsNonGameplayScene(message.Scene))) message.Aux |= 8;
@@ -994,6 +996,30 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             if (!TryWarpLanding(grounded, deathScene, out var landing)) return false;
             position = new Vector3(landing.x, landing.y, origin.z); return true;
         }
+        bool GroundIgnoringCombatHazards(Vector2 point, out Vector3 position) {
+            position = origin;
+            if (!Party.Finite(point.x) || !Party.Finite(point.y)) return false;
+            Physics2D.SyncTransforms();
+            foreach (var hit in Physics2D.RaycastAll(point + Vector2.up * 1.5f, Vector2.down, 50f, 1 << 8).OrderBy(h => h.distance)) {
+                if (hit.collider == null || hit.collider.isTrigger ||
+                    !WarpRoomScene(hit.collider.gameObject.scene.name, deathScene) || hit.normal.y < .5f) continue;
+                // Combat bodies and attacks can overlap the floor for one frame.
+                // The shade and revived hero are invulnerable, so only terrain
+                // may supply this fallback landing.
+                if (hit.collider.GetComponentInParent<DamageHero>() != null ||
+                    hit.collider.GetComponentInParent<HealthManager>() != null ||
+                    hit.collider.gameObject.layer == (int)GlobalEnums.PhysLayers.ENEMIES) continue;
+                if (TryWarpBody(hero, out var size, out var centerOffset)) {
+                    position = new Vector3(point.x, hit.point.y + size.y * .5f - centerOffset.y + .05f, origin.z);
+                    return true;
+                }
+                var grounded = hero.FindGroundPoint(point, true);
+                if (!Party.Finite(grounded.x) || !Party.Finite(grounded.y)) continue;
+                position = new Vector3(grounded.x, grounded.y, origin.z);
+                return true;
+            }
+            return false;
+        }
         var zone = GameManager.instance.GetCurrentMapZone();
         var hazard = takingDamage && (damageHazard == 2 || damageHazard == 3 || damageHazard == 5);
         // White Defender's dream arena keeps a room-local blocker around the
@@ -1012,8 +1038,25 @@ public sealed partial class CoopRuntime : MonoBehaviour {
                 .Where(g => g.scene.name == deathScene).OrderBy(g => (g.transform.position - origin).sqrMagnitude).FirstOrDefault();
             if (marker != null && Ground(marker.transform.position, out var marked)) return marked;
         }
-        if (Ground(PlayerData.instance.GetVector3("hazardRespawnLocation"), out var safe)) return safe;
-        return Ground(origin, out var nearby) ? nearby : (Vector3?)null;
+        var hazardPoint = PlayerData.instance.GetVector3("hazardRespawnLocation");
+        if (Ground(hazardPoint, out var safe)) return safe;
+        if (Ground(origin, out var nearby)) return nearby;
+        if (hazardPoint != Vector3.zero && Party.Finite(hazardPoint.x) && Party.Finite(hazardPoint.y) && Party.Finite(hazardPoint.z) &&
+            GroundIgnoringCombatHazards(hazardPoint, out var hazardFallback)) return hazardFallback;
+        if (GroundIgnoringCombatHazards(origin, out var originFallback)) return originFallback;
+        Vector3? teammatePosition = null;
+        foreach (var peer in Peers.Values) {
+            if (peer.State?.Scene != deathScene || Now - peer.Seen >= 2 ||
+                peer.Life != Life.Alive && peer.Life != Life.Loading) continue;
+            var point = new Vector3(peer.State.X, peer.State.Y, origin.z);
+            if (!Party.Finite(point.x) || !Party.Finite(point.y)) continue;
+            if (!teammatePosition.HasValue) teammatePosition = point;
+            if (GroundIgnoringCombatHazards(point, out var teammateLanding)) return teammateLanding;
+        }
+        // A rescue-budgeted Pantheon death must never become a personal return
+        // just because combat geometry covered every floor query this frame.
+        if (IsGodhomeRescueScene()) return teammatePosition ?? origin;
+        return null;
     }
 
     private void PlayDownFeedback(Message m, bool sound) {
@@ -1398,6 +1441,8 @@ public sealed partial class CoopRuntime : MonoBehaviour {
     private static bool IsWarpBlocked(Collider2D collider, HeroController hero, string scene) {
         if (collider == null || !WarpRoomScene(collider.gameObject.scene.name, scene)) return false;
         if (hero != null && (collider.gameObject == hero.gameObject || collider.transform.IsChildOf(((UnityEngine.Component)hero).transform))) return false;
+        var activeHero = CoopContext.ActiveLocalHero?.Invoke();
+        if (activeHero != null && (collider.gameObject == activeHero || collider.transform.IsChildOf(activeHero.transform))) return false;
         var damage = collider.GetComponent<DamageHero>();
         if (damage != null && damage.enabled && damage.damageDealt > 0) return true;
         // A fallback beside a native entrance must clear its exit trigger;

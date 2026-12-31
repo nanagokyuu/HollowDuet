@@ -55,18 +55,21 @@ internal class DesolateDiveLand : DamageAnimationEffect {
         quakeSlam.SetActive(true);
         quakeSlam.layer = 9;
 
+        QuakeBossTrigger.ActivateQuakeHitboxes(quakeSlam);
+        QuakeBossTrigger.NotifyAuthorityQuakeImpact(playerObject, isDark: false);
+
         var hitL = quakeSlam.FindGameObjectInChildren("Hit L");
-        hitL.layer = 17;
         var hitR = quakeSlam.FindGameObjectInChildren("Hit R");
-        hitR.layer = 17;
 
         // If PvP is enabled add a DamageHero component to both hitbox sides
         var damage = ServerSettings.DesolateDiveDamage;
 
         if (ServerSettings.IsPvpEnabled && ShouldDoDamage && damage != 0) {
-            hitL.AddComponent<DamageHero>().damageDealt = damage;
-            hitR.AddComponent<DamageHero>().damageDealt = damage;
+            if (hitL != null) hitL.AddComponent<DamageHero>().damageDealt = damage;
+            if (hitR != null) hitR.AddComponent<DamageHero>().damageDealt = damage;
         }
+
+        QuakeBossTrigger.DisableQuakeHitboxesAfterDelay(quakeSlam);
 
         // Obtain the Q1 Pillar prefab and instantiate it relative to the player object
         // This is the curvy pillar that comes from the sky once you impact the ground

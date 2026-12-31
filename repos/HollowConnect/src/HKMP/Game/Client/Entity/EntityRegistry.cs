@@ -15,7 +15,9 @@ namespace Hkmp.Game.Client.Entity;
 /// </summary>
 internal static class EntityRegistry {
     private static readonly HashSet<string> Reported = new();
-    internal static bool IsHazard(GameObject go) => go != null && go.GetComponent<DamageHero>() != null;
+    internal static bool IsHazard(GameObject go) => go != null &&
+        (go.GetComponent<DamageHero>() != null ||
+         (go.GetComponent<HealthManager>() == null && go.GetComponentInChildren<DamageHero>(true) != null));
     internal static EntityRegistryEntry Transient(GameObject go) => new EntityRegistryEntry {
         BaseObjectName = go.name, Type = EntityType.DynamicHazard, ComponentTypes = new[] { EntityComponentType.Rotation, EntityComponentType.ZPosition }
     };

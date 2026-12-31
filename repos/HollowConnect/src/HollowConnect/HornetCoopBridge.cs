@@ -363,6 +363,7 @@ public sealed partial class CoopRuntime {
         Physics2D.SyncTransforms();
         BeginStoryRescuePlacement(self);
         var landing = FindRescuePosition(self);
+        if (!landing.HasValue && RescueAvailable && IsGodhomeRescueScene()) landing = hornetDeathPos;
         DeathPosition = landing ?? hornetDeathPos;
         ((UnityEngine.Component)self).transform.position = DeathPosition;
         deathCamera = GameCameras.instance?.cameraController;

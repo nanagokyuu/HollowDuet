@@ -12,14 +12,15 @@ internal readonly struct TeammateStatusRow : IEquatable<TeammateStatusRow> {
     internal readonly int White, Blue;
     internal readonly int? Rtt;
     internal readonly bool Own, Down, Offline;
+    internal readonly int AggroCount;
 
-    internal TeammateStatusRow(string name, int white, int blue, int? rtt, bool own, bool down, bool offline) {
+    internal TeammateStatusRow(string name, int white, int blue, int? rtt, bool own, bool down, bool offline, int aggro = 0) {
         Name = name; White = white; Blue = blue; Rtt = rtt;
-        Own = own; Down = down; Offline = offline;
+        Own = own; Down = down; Offline = offline; AggroCount = aggro;
     }
 
     public bool Equals(TeammateStatusRow other) => Name == other.Name && White == other.White && Blue == other.Blue &&
-        Rtt == other.Rtt && Own == other.Own && Down == other.Down && Offline == other.Offline;
+        Rtt == other.Rtt && Own == other.Own && Down == other.Down && Offline == other.Offline && AggroCount == other.AggroCount;
 }
 
 internal sealed class TeammateStatusView : IDisposable {
@@ -42,9 +43,9 @@ internal sealed class TeammateStatusView : IDisposable {
     private sealed class Row {
         internal RectTransform Rect;
         internal CanvasGroup Group;
-        internal Image Marker;
-        internal RectTransform DownBadge;
-        internal Text Name, Ping, DownLabel;
+        internal Image Marker, Background;
+        internal RectTransform DownBadge, AggroBadge;
+        internal Text Name, Ping, DownLabel, AggroLabel;
         internal readonly List<NativeMaskGraphic> Masks = new();
         internal TeammateStatusRow Value;
     }
@@ -86,11 +87,11 @@ internal sealed class TeammateStatusView : IDisposable {
             if (isNew) rows.Add(CreateRow(font));
             var row = rows[i];
             row.Rect.gameObject.SetActive(true);
-            row.Rect.anchoredPosition = new Vector2(-column * (Width + 10), -y);
+            row.Rect.anchoredPosition = new Vector2(-column * (Width + 68), -y);
             row.Rect.sizeDelta = new Vector2(Width, height);
             y += height + RowGap;
-            if (isNew || row.Name.font != font || row.Value.Name != value.Name) {
-                row.Name.font = row.Ping.font = row.DownLabel.font = font;
+            if (isNew || row.Name.font != font || row.AggroLabel.font != font || row.Value.Name != value.Name) {
+                row.Name.font = row.Ping.font = row.DownLabel.font = row.AggroLabel.font = font;
                 SetName(row.Name, value.Name);
             }
             if (isNew || language != currentLanguage || !row.Value.Equals(value)) Apply(row, value, count);
@@ -106,6 +107,7 @@ internal sealed class TeammateStatusView : IDisposable {
         var background = rect.gameObject.AddComponent<Image>();
         background.color = new Color(0, 0, 0, .18f);
         background.raycastTarget = false;
+        row.Background = background;
         var marker = Rect("Local player marker", rect, 0, 7, 2, 15).gameObject.AddComponent<Image>();
         marker.color = Accent;
         marker.raycastTarget = false;
@@ -120,11 +122,29 @@ internal sealed class TeammateStatusView : IDisposable {
             line.color = DownLine;
             line.raycastTarget = false;
         }
+        row.AggroBadge = Rect("Aggro status", rect, -58, 4, 52, 21);
+        var aggroBackground = row.AggroBadge.gameObject.AddComponent<Image>();
+        aggroBackground.color = new Color(.45f, .08f, .10f, .85f);
+        aggroBackground.raycastTarget = false;
+        var aggroAccent = Rect("Aggro accent", row.AggroBadge, 50, 0, 2, 21).gameObject.AddComponent<Image>();
+        aggroAccent.color = new Color(.98f, .36f, .28f, .95f);
+        aggroAccent.raycastTarget = false;
+        row.AggroLabel = Label("Label", row.AggroBadge, 0, 0, 50, 13, TextAnchor.MiddleCenter, font, 21);
+        row.AggroLabel.color = new Color(1f, .86f, .78f, 1f);
+        row.AggroBadge.gameObject.SetActive(false);
         return row;
     }
 
     private void Apply(Row row, TeammateStatusRow value, int count) {
         row.Value = value;
+        var showAggro = value.AggroCount > 0 && !value.Down && !value.Offline;
+        row.AggroBadge.gameObject.SetActive(showAggro);
+        row.Background.color = showAggro ? new Color(.32f, .06f, .07f, .32f) : new Color(0, 0, 0, .18f);
+        if (showAggro) {
+            var label = Hkmp.Ui.Localize.T("仇恨");
+            row.AggroLabel.text = value.AggroCount == 1 ? label :
+                label + "×" + value.AggroCount.ToString(CultureInfo.InvariantCulture);
+        }
         row.Marker.gameObject.SetActive(value.Own);
         row.Group.alpha = value.Offline ? .42f : 1;
         row.Name.color = value.Down ? Muted : Ivory;
@@ -173,8 +193,8 @@ internal sealed class TeammateStatusView : IDisposable {
         return rect;
     }
 
-    private static Text Label(string name, Transform parent, float x, float y, float width, int size, TextAnchor align, Font font) {
-        var rect = Rect(name, parent, x, y, width, RowHeight);
+    private static Text Label(string name, Transform parent, float x, float y, float width, int size, TextAnchor align, Font font, float height = RowHeight) {
+        var rect = Rect(name, parent, x, y, width, height);
         var text = rect.gameObject.AddComponent<Text>();
         text.font = font;
         text.fontSize = size;

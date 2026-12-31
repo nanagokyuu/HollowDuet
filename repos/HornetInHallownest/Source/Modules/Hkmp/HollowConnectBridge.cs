@@ -1,4 +1,5 @@
 extern alias Silksong;
+extern alias SilksongPM;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -50,6 +51,7 @@ internal static class HollowConnectBridge {
         BindField<Action<Vector3>>(coopContext, "OnLocalHeroRevived", HandleLocalHeroRevived);
         BindField<Action<bool>>(coopContext, "SetLocalHeroHidden", SetLocalHeroHidden);
         BindField<Action<bool>>(coopContext, "SetLocalHeroControlLocked", HandleSetLocalHeroControlLocked);
+        BindField<Action<bool>>(coopContext, "SendLocalHeroRoarEvent", HandleLocalHeroRoarEvent);
         BindField<Action<ushort, bool>>(coopContext, "SetRemoteHeroHidden", HandleSetRemoteHeroHidden);
         BindField<Action<Vector3>>(coopContext, "OnLocalHeroWarped", HandleLocalHeroWarped);
         BindField<Func<Vector3?>>(coopContext, "ActiveLocalHeroGroundPosition", GetActiveLocalHeroGroundPosition);
@@ -199,6 +201,31 @@ internal static class HollowConnectBridge {
             hero.RegainControl();
             hero.AcceptInput();
         }
+    }
+
+    private static void HandleLocalHeroRoarEvent(bool enter) {
+        if (!HeroSwitch.HornetActive || HornetSpawner.Hornet is not { } hero) return;
+        SilksongPM::PlayMakerFSM? roar = null;
+        foreach (var fsm in hero.gameObject.GetComponents<SilksongPM::PlayMakerFSM>()) {
+            if (fsm.FsmName != "Roar and Wound States") continue;
+            roar = fsm;
+            break;
+        }
+        if (roar == null) return;
+        if (enter) {
+            roar.SendEvent("ROAR ENTER");
+            return;
+        }
+
+        var roarLocked = roar.ActiveStateName?.Contains("Roar") == true;
+        if (!roarLocked) return;
+        roar.SendEvent("ROAR EXIT");
+        if (!hero.controlReqlinquished || hero.cState.dead || hero.cState.hazardDeath ||
+            hero.cState.hazardRespawning || hero.cState.transitioning) return;
+        hero.isHeroInPosition = true;
+        hero.RegainControl();
+        hero.StartAnimationControl();
+        hero.AcceptInput();
     }
 
     private static bool CheckIsLocalHornetAttack(GameObject? source) {

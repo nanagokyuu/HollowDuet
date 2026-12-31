@@ -11,6 +11,7 @@ public sealed partial class CoopRuntime {
     private TeammateStatusView teammateStatusView;
     private readonly List<TeammateStatusRow> teammateRows = new();
     private readonly Dictionary<ushort, (TeammateStatusRow Row, double Expires)> departedStatus = new();
+    private readonly Dictionary<ushort, int> bossAggroCounts = new();
     private float nextTeammateStatus;
 
     private void DisposeTeammateStatus() {
@@ -19,6 +20,7 @@ public sealed partial class CoopRuntime {
         nextTeammateStatus = 0;
         departedStatus.Clear();
         teammateRows.Clear();
+        bossAggroCounts.Clear();
     }
 
     private void RememberDepartedTeammate(ushort id) {
@@ -26,13 +28,13 @@ public sealed partial class CoopRuntime {
         departedStatus[id] = (RemoteStatus(peer, true), Now + 4);
     }
 
-    private static TeammateStatusRow RemoteStatus(Peer peer, bool departed = false) {
+    private static TeammateStatusRow RemoteStatus(Peer peer, bool departed = false, int aggro = 0) {
         var state = peer.State;
         TeammateStatusData.Read(state.BossReturnScene, out var white, out var blue, out var rtt, out var fresh);
         // Legacy servers don't publish a freshness flag. Their rows can still
         // show names and the absence of a measurement.
         var offline = departed || (state.BossReturnScene.Length > 0 && !fresh) || Now - peer.Seen >= 2;
-        return new TeammateStatusRow(state.Name, white, blue, rtt, false, peer.Life is Life.Down or Life.Spectating, offline);
+        return new TeammateStatusRow(state.Name, white, blue, rtt, false, peer.Life is Life.Down or Life.Spectating, offline, aggro);
     }
 
     // Report only the controlled character; the parked Knight keeps its own masks.
@@ -53,15 +55,18 @@ public sealed partial class CoopRuntime {
         }
         if (Time.unscaledTime < nextTeammateStatus) return;
         nextTeammateStatus = Time.unscaledTime + .1f;
+        Hkmp.Game.Client.Entity.BossTargeting.CollectActiveBossTargets(bossAggroCounts);
         teammateRows.Clear();
         var pd = PlayerData.instance;
         TeammateStatusData.Unpack(LocalStatusMasks(pd), out var localWhite, out var localBlue);
         var update = (api.NetClient as NetClient)?.UpdateManager;
         int? rtt = update?.ReceivedAgeMilliseconds >= 0 ? update.AverageRtt : (int?)null;
-        teammateRows.Add(new TeammateStatusRow(localName, localWhite, localBlue, rtt, true, Down, false));
+        var localAggro = bossAggroCounts.TryGetValue(LocalId, out var localCount) ? localCount : 0;
+        teammateRows.Add(new TeammateStatusRow(localName, localWhite, localBlue, rtt, true, Down, false, localAggro));
         foreach (var pair in Peers.OrderBy(p => p.Key)) {
             if (pair.Value.State == null) continue;
-            teammateRows.Add(RemoteStatus(pair.Value));
+            var peerAggro = bossAggroCounts.TryGetValue(pair.Key, out var peerCount) ? peerCount : 0;
+            teammateRows.Add(RemoteStatus(pair.Value, false, peerAggro));
             if (teammateRows.Count >= TeammateStatusView.MaxRows) break;
         }
         var now = Now;

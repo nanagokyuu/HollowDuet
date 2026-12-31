@@ -125,7 +125,37 @@ internal static class BossTravel {
         var sequence = (BossSequence)Sequence.GetValue(null);
         var index = (int)Index.GetValue(null);
         var data = (BossSequenceController.BossSequenceData)Data.GetValue(null);
-        if (data == null || !(Matches(sequence, index, m.Scene) || Matches(sequence, index - 1, m.Scene))) return false;
+        var matches = Matches(sequence, index, m.Scene) || Matches(sequence, index - 1, m.Scene);
+        if (!matches && m.Scene is "GG_Atrium" or "GG_Atrium_Roof" or "GG_Workshop" &&
+            GameManager.instance != null && !GameManager.instance.IsInSceneTransition) {
+            // Death can leave the native sequence alive after its hero has
+            // already settled in a Godhome hub. Do not advertise that stale
+            // context as a warp destination or reject the presence forever.
+            try {
+                BossSequenceController.RestoreBindings();
+                BossSequenceController.Reset();
+                PlayerData.instance.SetVariable<BossSequenceController.BossSequenceData>("currentBossSequence", null);
+            } catch (Exception e) {
+                UnityEngine.Debug.LogError("HollowConnect stale Pantheon reset failed: " + e);
+            } finally {
+                plan = null; planSequence = null;
+            }
+            m.BossSequence = ""; m.BossDoor = ""; m.BossIndex = 0; m.BossBindings = 0; m.BossPlan = "";
+            return true;
+        }
+        if (sequence != null && data != null && !matches) {
+            // A native transition can advance the room before bossIndex. A
+            // single unambiguous scene match repairs the advertised index;
+            // repeated rooms such as GG_Spa must retain the strict check.
+            var matchedIndex = -1;
+            for (var i = 0; i < sequence.Count; i++) {
+                if (sequence.GetSceneAt(i) != m.Scene) continue;
+                if (matchedIndex >= 0) { matchedIndex = -1; break; }
+                matchedIndex = i;
+            }
+            if (matchedIndex >= 0) { index = matchedIndex; matches = true; }
+        }
+        if (data == null || !matches) return false;
         m.BossSequence = sequence.name; m.BossIndex = index;
         m.BossBindings = (int)data.bindings; m.BossDoor = data.playerData;
         m.BossPlan = JsonConvert.SerializeObject(Enumerable.Range(0, sequence.Count).Select(i => new Step {

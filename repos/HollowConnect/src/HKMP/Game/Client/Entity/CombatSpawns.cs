@@ -44,7 +44,9 @@ internal static class CombatSpawns {
         if(Pending.Count>=2048)return;
         var instance = go.GetInstanceID();
         if (!Pending.ContainsKey(instance)) PendingOrder.Enqueue(instance);
-        source ??= action?.Fsm?.GameObject;
+        var actionSource = action?.Fsm?.GameObject;
+        if (EntityReferences.Owner(source) == null && EntityReferences.Owner(actionSource) != null) source = actionSource;
+        source ??= actionSource;
         var owner = EntityReferences.Owner(source);
         string receipt = null;
         if (owner?.Type is EntityType.Ooma or EntityType.OomaCorpse or EntityType.OomaCore) {

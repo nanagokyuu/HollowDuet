@@ -12,38 +12,69 @@ public sealed partial class CoopRuntime {
         var intro = Object.FindObjectsOfType<PlayMakerFSM>().FirstOrDefault(f =>
             f.gameObject.scene.name == sceneName && f.name == "Boss Control" && f.FsmName == "Control");
         if (intro == null) return false;
-        if (intro.ActiveStateName == "Battle Start") {
-            intro.transform.Find("Challenge Prompt Radiant")?.gameObject.SetActive(false);
-            return true;
-        }
         var terminal = intro.GetState("Battle Start");
+        if (terminal == null) return false;
+        var alreadyStarted = intro.ActiveStateName == "Battle Start";
+        var absolute = sceneName == "GG_Radiance";
         // This is the local presentation controller, separate from the boss's
-        // Control/Phase Control FSMs. Validate its native terminal actions:
-        // hero control, intro geometry and pause only; never activate the boss
-        // or replay a remote AI state when finishing a teammate arrival.
-        if (terminal == null || terminal.Transitions.Length != 0 || terminal.Actions.Length == 0 ||
-            terminal.Actions.Any(a => !(a is SendMessage || a is ActivateGameObject || a is SetPlayerDataBool))) return false;
+        // Control/Phase Control FSMs. Story Radiance has a strict safe terminal
+        // schema; Absolute Radiance adds harmless presentation actions and
+        // transitions, so only require its verified Battle Start state here.
+        if (!alreadyStarted && !absolute && (terminal.Transitions.Length != 0 || terminal.Actions.Length == 0 ||
+            terminal.Actions.Any(a => !(a is SendMessage || a is ActivateGameObject || a is SetPlayerDataBool)))) return false;
         var activeHero = Hkmp.CoopContext.ActiveLocalHero?.Invoke();
-        foreach (var action in terminal.Actions) {
-            if (action is SendMessage send) {
-                var target = intro.Fsm.GetOwnerDefaultTarget(send.gameObject);
-                if ((target != HeroController.instance.gameObject && (activeHero == null || target != activeHero)) ||
-                    !(send.functionCall.FunctionName == "FaceLeft" || send.functionCall.FunctionName == "RegainControl" ||
-                      send.functionCall.FunctionName == "StartAnimationControl")) return false;
+        var knight = HeroController.instance;
+        if (!alreadyStarted && !absolute)
+            foreach (var action in terminal.Actions) {
+                if (action is SendMessage send) {
+                    var target = intro.Fsm.GetOwnerDefaultTarget(send.gameObject);
+                    if ((knight == null || target != knight.gameObject) && (activeHero == null || target != activeHero) ||
+                        !(send.functionCall.FunctionName == "FaceLeft" || send.functionCall.FunctionName == "RegainControl" ||
+                          send.functionCall.FunctionName == "StartAnimationControl")) return false;
+                }
+                if (action is ActivateGameObject active && (active.activate.Value ||
+                    !(intro.Fsm.GetOwnerDefaultTarget(active.gameObject)?.name is "Intro Wall" or "CamLock Intro"))) return false;
+                if (action is SetPlayerDataBool pause && (pause.boolName.Value != "disablePause" || pause.value.Value)) return false;
             }
-            if (action is ActivateGameObject active && (active.activate.Value ||
-                !(intro.Fsm.GetOwnerDefaultTarget(active.gameObject)?.name is "Intro Wall" or "CamLock Intro"))) return false;
-            if (action is SetPlayerDataBool pause && (pause.boolName.Value != "disablePause" || pause.value.Value)) return false;
+
+        void ReleaseRoarLock() {
+            if (knight != null) knight.gameObject.LocateMyFSM("Roar Lock")?.SendEvent("ROAR EXIT");
+            Hkmp.CoopContext.SendLocalHeroRoarEvent?.Invoke(false);
         }
+        void DeactivatePresentation() {
+            foreach (var name in new[] { "Intro Wall", "CamLock Intro", "Radiance Roar", "CamLock Challenge", "Challenge Prompt Radiant" })
+                intro.transform.Find(name)?.gameObject.SetActive(false);
+        }
+        void RestoreHeroControl() {
+            if (Hkmp.CoopContext.IsHornetActive?.Invoke() == true) {
+                if (Hkmp.CoopContext.IsHornetDead?.Invoke() != true &&
+                    Hkmp.CoopContext.IsHornetHazardRespawning?.Invoke() != true &&
+                    Hkmp.CoopContext.LocalRescueDown?.Invoke() != true)
+                    Hkmp.CoopContext.SetLocalHeroControlLocked?.Invoke(false);
+                return;
+            }
+            if (knight == null || knight.cState.dead || knight.cState.hazardDeath || knight.cState.hazardRespawning) return;
+            knight.isHeroInPosition = true;
+            knight.RegainControl();
+            knight.StartAnimationControl();
+            knight.AcceptInput();
+        }
+
         // A late player never used this local interaction. Leaving its Up
         // listener alive can take hero control after the fight has started,
         // when Boss Control no longer accepts the CHALLENGE event.
         intro.transform.Find("Challenge Prompt Radiant")?.gameObject.SetActive(false);
+        if (alreadyStarted) {
+            ReleaseRoarLock();
+            return true;
+        }
         // A slow snapshot can arrive after the local roar/title has begun.
         // Complete their native exit work before restoring hero control.
-        HeroController.instance.gameObject.LocateMyFSM("Roar Lock")?.SendEvent("ROAR EXIT");
+        ReleaseRoarLock();
         intro.GetComponent<AudioSource>()?.Stop();
         intro.SetState("Battle Start");
+        if (PlayerData.instance != null) PlayerData.instance.SetBool("disablePause", false);
+        DeactivatePresentation();
         var title = intro.GetState("Title Up");
         if (title != null)
             foreach (var action in title.Actions) {
@@ -57,6 +88,7 @@ public sealed partial class CoopRuntime {
                     if (flag != null) flag.Value = false;
                 }
             }
+        DeactivatePresentation();
         var flashDown = intro.GetState("Flash Down");
         if (flashDown != null)
             foreach (var fade in flashDown.Actions.OfType<FadeGroupDown>())
@@ -97,6 +129,7 @@ public sealed partial class CoopRuntime {
                 if (target != null && target.name == "Hud Canvas")
                     foreach (var fsm in target.GetComponents<PlayMakerFSM>()) fsm.SendEvent("IN");
             }
+        RestoreHeroControl();
         return true;
     }
     private static void RestoreWarpCamera(string sceneName, bool snapToHero) {

@@ -29,5 +29,10 @@ internal sealed class BossTargetCommitment {
         return result;
     }
     internal static bool IsDecisionState(string name) => name == "Idle" || name == "Idle 2" || name == "Idle 3" ||
-        name == "Chase" || name == "Chase Hero" || name == "Chase Air" || name == "Chase Ground";
+        name == "Chase" || name == "Chase Hero" || name == "Chase Air" || name == "Chase Ground" ||
+        name == "Move Choice" || name == "Tele Out" || name == "Choose Attack" || name == "Choose" ||
+        name == "Attack Choice" || name == "Choice" || name == "Choice 1" || name == "Choice 2" ||
+        name == "Choice P2" || name == "Select Attack" || name == "Hover" || name == "Ready" ||
+        name == "Recover" || name == "Stance" || name == "Check Distance" ||
+        name == "Check Side" || name == "Next Attack" || name == "Decide";
 }

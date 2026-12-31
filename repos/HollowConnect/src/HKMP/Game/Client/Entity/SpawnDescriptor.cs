@@ -5,6 +5,7 @@ using System.Reflection;
 using Hkmp.Networking.Packet.Data;
 using HutongGames.PlayMaker;
 using UnityEngine;
+using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Client.Entity;
 
@@ -13,10 +14,11 @@ namespace Hkmp.Game.Client.Entity;
 internal static class SpawnDescriptor {
     private static readonly Dictionary<Type, FieldInfo[]> PrefabFields = new();
     private static readonly Dictionary<(string, EntityType), GameObject> ResourcePrefabs = new();
+    private static readonly HashSet<(EntityType SpawnedType, string Prefab, string State)> ReportedPrefabMismatches = new();
     private static GameObject[] resourceCandidates;
     private static int resourceFrame = -1;
     internal static void Clear() {
-        ResourcePrefabs.Clear(); resourceCandidates = null; resourceFrame = -1;
+        ResourcePrefabs.Clear(); ReportedPrefabMismatches.Clear(); resourceCandidates = null; resourceFrame = -1;
     }
     private static GameObject[] ResourcesThisFrame() {
         // Missing or ambiguous assets still retry next frame. A burst of
@@ -74,7 +76,13 @@ internal static class SpawnDescriptor {
             }
         }
         // Ambiguity is an explicit failure; spawning the wrong hazard is worse.
-        if (candidates.Length != 1) return null;
+        if (candidates.Length != 1) {
+            var key = (data.SpawnedType, data.Prefab, data.State);
+            if (ReportedPrefabMismatches.Add(key)) {
+                Logger.Warn($"Spawn prefab mismatch ({data.SpawnedType}, '{data.Prefab}', state '{data.State}'): expected one candidate, found {candidates.Length}");
+            }
+            return null;
+        }
         var staging=new GameObject("HollowConnect spawn staging");staging.SetActive(false);
         var go=UnityEngine.Object.Instantiate(candidates[0],staging.transform,false);
         go.SetActive(false);go.transform.SetParent(null,true);

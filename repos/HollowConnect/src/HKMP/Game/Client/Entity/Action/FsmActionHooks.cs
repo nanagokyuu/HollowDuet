@@ -24,6 +24,7 @@ internal static class FsmActionHooks {
     /// </summary>
     // ReSharper disable once CollectionNeverQueried.Local
     private static readonly List<Hook> Hooks;
+    private static bool _updateHooksRegistered;
 
     static FsmActionHooks() {
         TypeEvents = new Dictionary<Type, FsmActionHook>();
@@ -34,6 +35,13 @@ internal static class FsmActionHooks {
     /// Register hooks for the FSM actions.
     /// </summary>
     public static void RegisterHooks() {
+        if (!_updateHooksRegistered) {
+            var onUpdateMethodInfo = typeof(HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPoolOverTime).GetMethod("OnUpdate");
+            if (onUpdateMethodInfo != null) {
+                Hooks.Add(new Hook(onUpdateMethodInfo, OnActionUpdated));
+                _updateHooksRegistered = true;
+            }
+        }
         // Building a MonoMod detour compiles/rebuilds native trampolines.
         // Install the supported action types before the session starts so a
         // boss's first projectile only adds an owner lookup during combat.
@@ -104,6 +112,15 @@ internal static class FsmActionHooks {
         }
 
         fsmActionHook.InvokeEvent(self);
+    }
+
+    private static void OnActionUpdated(
+        Action<HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPoolOverTime> orig,
+        HutongGames.PlayMaker.Actions.SpawnObjectFromGlobalPoolOverTime self
+    ) {
+        var previous = CurrentAction;
+        CurrentAction = self;
+        try { orig(self); } finally { CurrentAction = previous; }
     }
 
     /// <summary>
