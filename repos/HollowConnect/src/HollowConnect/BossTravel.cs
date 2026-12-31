@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json;
 using UnityEngine;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace HollowConnect;
 
@@ -20,6 +21,7 @@ internal static class BossTravel {
     private static string planSequence;
     private static BossSceneController configured;
     private static string statueKey = "";
+    private static int sequenceStartSceneHandle = int.MinValue;
     private static Action transientRestore;
     internal static string CurrentSequenceName {
         get {
@@ -28,11 +30,38 @@ internal static class BossTravel {
         }
     }
     internal static bool HasTransientContext => transientRestore != null;
-    internal static void Register() { On.BossSequence.GetBossScene += GetBoss; On.BossSequence.CanLoad += CanLoad; On.BossChallengeUI.LoadBoss_int_bool += LoadHall; }
+    internal static void Register() {
+        On.BossSequence.GetBossScene += GetBoss;
+        On.BossSequence.CanLoad += CanLoad;
+        On.BossChallengeUI.LoadBoss_int_bool += LoadHall;
+        On.BossSequenceController.SetupNewSequence += StartSequence;
+        On.BossSequenceController.Reset += ResetSequence;
+    }
     internal static void Unregister() {
         RestoreTransientContext();
-        On.BossSequence.GetBossScene -= GetBoss; On.BossSequence.CanLoad -= CanLoad; On.BossChallengeUI.LoadBoss_int_bool -= LoadHall;
-        plan = null; configured = null; statueKey = "";
+        On.BossSequence.GetBossScene -= GetBoss;
+        On.BossSequence.CanLoad -= CanLoad;
+        On.BossChallengeUI.LoadBoss_int_bool -= LoadHall;
+        On.BossSequenceController.SetupNewSequence -= StartSequence;
+        On.BossSequenceController.Reset -= ResetSequence;
+        plan = null; planSequence = null; configured = null; statueKey = ""; sequenceStartSceneHandle = int.MinValue;
+    }
+    private static void StartSequence(On.BossSequenceController.orig_SetupNewSequence orig, BossSequence sequence,
+        BossSequenceController.ChallengeBindings bindings, string playerData
+#if HOLLOW_UNITY6
+        , int overrideBossIndex
+#endif
+    ) {
+#if HOLLOW_UNITY6
+        orig(sequence, bindings, playerData, overrideBossIndex);
+#else
+        orig(sequence, bindings, playerData);
+#endif
+        sequenceStartSceneHandle = UnitySceneManager.GetActiveScene().handle;
+    }
+    private static void ResetSequence(On.BossSequenceController.orig_Reset orig) {
+        orig();
+        sequenceStartSceneHandle = int.MinValue;
     }
     // Remote boss context is a runtime overlay. Keep one pre-overlay snapshot
     // until the caller has either completed the native sequence or accepted a
@@ -62,7 +91,7 @@ internal static class BossTravel {
         PlayerData.instance.SetVariable<BossSequenceController.BossSequenceData>("currentBossSequence", null);
         if (BossSceneController.Instance != null)
             typeof(BossSceneController).GetField("restoreBindingsOnDestroy", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(BossSceneController.Instance, false);
-        plan = null; planSequence = null; configured = null; statueKey = "";
+        plan = null; planSequence = null; configured = null; statueKey = ""; sequenceStartSceneHandle = int.MinValue;
         BossSceneController.SetupEvent = null;
     }
     private static void LoadHall(On.BossChallengeUI.orig_LoadBoss_int_bool orig, BossChallengeUI self, int level, bool hide) {
@@ -112,6 +141,10 @@ internal static class BossTravel {
         var callbacks = typeof(BossSceneController).GetField("OnBossSceneComplete", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(controller) as Action;
         return callbacks == null || !callbacks.GetInvocationList().Any(d => (d.Method.DeclaringType?.FullName ?? "").StartsWith("BossSequenceController+"));
     }
+    internal static bool ShouldResetStaleHubSequence(string scene, bool matches, bool inSceneTransition,
+        bool hasPendingSetupEvent, int activeSceneHandle, int startSceneHandle) =>
+        !matches && scene is "GG_Atrium" or "GG_Atrium_Roof" or "GG_Workshop" &&
+        !inSceneTransition && !hasPendingSetupEvent && activeSceneHandle != startSceneHandle;
     internal static bool Capture(Message m) {
         if (BossSceneController.Instance != null) m.BossLevel = BossSceneController.Instance.BossLevel;
         if (m.BossLevel >= 0 || BossSequenceController.IsInSequence) {
@@ -126,8 +159,10 @@ internal static class BossTravel {
         var index = (int)Index.GetValue(null);
         var data = (BossSequenceController.BossSequenceData)Data.GetValue(null);
         var matches = Matches(sequence, index, m.Scene) || Matches(sequence, index - 1, m.Scene);
-        if (!matches && m.Scene is "GG_Atrium" or "GG_Atrium_Roof" or "GG_Workshop" &&
-            GameManager.instance != null && !GameManager.instance.IsInSceneTransition) {
+        if (ShouldResetStaleHubSequence(m.Scene, matches,
+            GameManager.instance == null || GameManager.instance.IsInSceneTransition,
+            BossSceneController.SetupEvent != null,
+            UnitySceneManager.GetActiveScene().handle, sequenceStartSceneHandle)) {
             // Death can leave the native sequence alive after its hero has
             // already settled in a Godhome hub. Do not advertise that stale
             // context as a warp destination or reject the presence forever.
@@ -138,9 +173,10 @@ internal static class BossTravel {
             } catch (Exception e) {
                 UnityEngine.Debug.LogError("HollowConnect stale Pantheon reset failed: " + e);
             } finally {
-                plan = null; planSequence = null;
+                plan = null; planSequence = null; sequenceStartSceneHandle = int.MinValue;
             }
             m.BossSequence = ""; m.BossDoor = ""; m.BossIndex = 0; m.BossBindings = 0; m.BossPlan = "";
+            m.BossReturnScene = ""; m.BossReturnGate = "";
             return true;
         }
         if (sequence != null && data != null && !matches) {
@@ -183,7 +219,7 @@ internal static class BossTravel {
     internal static Action SaveState() {
         var sequence = Sequence.GetValue(null); var data = JsonConvert.DeserializeObject<BossSequenceController.BossSequenceData>(JsonConvert.SerializeObject(Data.GetValue(null))); var index = Index.GetValue(null);
         var setup = BossSceneController.SetupEvent; var oldPlan = plan; var oldName = planSequence; var oldConfigured = configured;
-        var oldStatue = statueKey; var oldController = BossSceneController.Instance;
+        var oldStatue = statueKey; var oldStartSceneHandle = sequenceStartSceneHandle; var oldController = BossSceneController.Instance;
         var restoreField = typeof(BossSceneController).GetField("restoreBindingsOnDestroy", BindingFlags.Instance | BindingFlags.NonPublic);
         var oldRestore = oldController != null && (bool)restoreField.GetValue(oldController);
         var pd = PlayerData.instance;
@@ -196,7 +232,7 @@ internal static class BossTravel {
         return () => {
             Sequence.SetValue(null, sequence); Data.SetValue(null, data); Index.SetValue(null, index); BossSceneController.SetupEvent = setup;
             plan = oldPlan; planSequence = oldName; configured = oldConfigured;
-            statueKey = oldStatue; if (oldController != null) restoreField.SetValue(oldController, oldRestore);
+            statueKey = oldStatue; sequenceStartSceneHandle = oldStartSceneHandle; if (oldController != null) restoreField.SetValue(oldController, oldRestore);
             if (pd != null) {
                 pd.SetVariable("equippedCharms", charms.ToList()); pd.SetBool("overcharmed", overcharmed);
                 for (var i = 1; i <= 40; i++) pd.SetBool("equippedCharm_" + i, equipped[i - 1]);
@@ -234,7 +270,7 @@ internal static class BossTravel {
                 BossSceneController.SetupEvent = null;
                 PlayerData.instance.SetVariable<BossSequenceController.BossSequenceData>("currentBossSequence", null);
             }
-            plan = null; planSequence = null;
+            plan = null; planSequence = null; sequenceStartSceneHandle = int.MinValue;
             PlayerData.instance.SetVariable<BossSequenceController.BossSequenceData>("currentBossSequence", null);
             if (m.BossLevel >= 0) {
                 statueKey = m.BossStatueKey;
@@ -270,6 +306,7 @@ internal static class BossTravel {
         if (changed) {
             if (BossSequenceController.IsInSequence) BossSequenceController.RestoreBindings();
             BossSequenceController.SetupNewSequence(sequence, (BossSequenceController.ChallengeBindings)m.BossBindings, m.BossDoor);
+            sequenceStartSceneHandle = UnitySceneManager.GetActiveScene().handle;
         }
         Index.SetValue(null, m.BossIndex);
         PlayerData.instance.SetVariable("currentBossSequence", (BossSequenceController.BossSequenceData)Data.GetValue(null));

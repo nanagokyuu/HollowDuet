@@ -100,6 +100,7 @@ internal static class Program {
         ResourceClaimsTests.Register(Test);
         DebugDiagnosticsTests.Register(Test);
         BossVictoryRecoveryTests.Register(Test);
+        BossTravelTests.Register(Test);
         SettlementDeliveryTests.Register(Test);
         RescueRulesTests.Register(Test);
         RescueAnchorTests.Register(Test);

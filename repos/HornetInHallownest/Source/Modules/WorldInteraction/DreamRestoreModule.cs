@@ -1,6 +1,8 @@
 extern alias Silksong;
 using System;
+using System.Reflection;
 using HornetInHallownest.Core;
+using HornetInHallownest.Util;
 using UnityEngine.SceneManagement;
 using USceneManager = UnityEngine.SceneManagement.SceneManager;
 
@@ -90,7 +92,7 @@ public sealed class DreamRestoreModule : ModuleBase {
     // which only AddSilk and TakeSilk do.
     private static void LeaveDream(Silksong::HeroController hero) {
         hero.SuppressRefillSound(2);
-        hero.ClearEffectsInstant();
+        ClearEffectsSafely(hero);
         var silkDifference = preDreamState.Silk - hero.playerData.silk;
         preDreamState.Silk = hero.playerData.silk;
         preDreamState.Rosaries = hero.playerData.geo;
@@ -101,6 +103,24 @@ public sealed class DreamRestoreModule : ModuleBase {
         Silksong::EventRegister.SendEvent(Silksong::EventRegisterEvents.HealthUpdate);
         hero.playerData.ClearToolAmountsOverride();
         isWakingUp = true;
+    }
+
+    // HeroController.ClearEffectsInstant -> ClearEffects -> ClearEffectsLite -> StopQuickening dereferences
+    // sprintFSMIsQuickening/toolsFSMIsQuickening without a null check. If Hornet's Start has not populated those FSM
+    // refs yet, catch the NRE and complete the remaining safe ClearEffectsLite cleanup so LeaveDream still restores
+    // health, silk, and tools without crashing SceneLoad.Finish.
+    private static void ClearEffectsSafely(Silksong::HeroController hero) {
+        try {
+            hero.ClearEffectsInstant();
+        } catch (NullReferenceException e) {
+            Log.ErrorOnce("dream-restore-clear-effects-nre", $"[dream-restore] ClearEffectsInstant NRE fallback: {e.Message}");
+            try { hero.SetIsMaggoted(false); } catch (NullReferenceException) { }
+            try { hero.ResetAllCrestState(false); } catch (NullReferenceException) { }
+            try { SilksongCompat.SetNailImbuementElement(hero.NailImbuement, Silksong::NailElements.None, true); }
+            catch (NullReferenceException) { }
+            catch (TargetInvocationException tie) when (tie.InnerException is NullReferenceException) { }
+            try { Silksong::EventRegister.SendEvent(Silksong::EventRegisterEvents.ClearEffects); } catch (NullReferenceException) { }
+        }
     }
 
     private static void Forget() {
