@@ -116,6 +116,18 @@ internal static class BossTargeting {
                 if (parameters.Length != 1 || parameters[0].ParameterType != typeof(Collider2D)) continue;
                 Hooks.Add(new ILHook(method, il => {
                     var cursor = new ILCursor(il);
+                    // SendTrigger2DEventByName can match only collideLayer when
+                    // collideTag is empty, bypassing both tag rewrites below.
+                    // Gate the whole callback so layer, tag and stored-collider
+                    // paths all ignore a non-targeted local hero consistently.
+                    var continueTrigger = cursor.DefineLabel();
+                    cursor.Emit(OpCodes.Ldarg_0);
+                    cursor.Emit(OpCodes.Ldarg_1);
+                    cursor.EmitDelegate<Func<FsmStateAction, Collider2D, bool>>(ShouldIgnoreBossTrigger);
+                    cursor.Emit(OpCodes.Brfalse, continueTrigger);
+                    cursor.Emit(OpCodes.Ret);
+                    cursor.MarkLabel(continueTrigger);
+                    cursor.Index = 0;
                     while (cursor.TryGotoNext(MoveType.After, i =>
                         (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) && i.Operand is MethodReference m &&
                         m.Name == "get_tag" &&
@@ -142,22 +154,42 @@ internal static class BossTargeting {
         }
     }
 
+    internal static bool ShouldIgnoreBossTrigger(bool flexibleTargetingOn, bool resetting, bool hasAuthorityScope,
+        bool colliderIsTarget, bool colliderIsLocalHero) =>
+        flexibleTargetingOn && !resetting && hasAuthorityScope && colliderIsLocalHero && !colliderIsTarget;
+
+    internal static bool ShouldIgnoreBossTrigger(FsmStateAction action, Collider2D collider) {
+        var flexibleTargetingOn = CoopContext.FlexibleBossTargetingOn?.Invoke() == true;
+        var resetting = CoopContext.Resetting;
+        if (!flexibleTargetingOn || resetting || collider == null) return false;
+        var owner = action?.Fsm?.GameObject;
+        var entity = EntityReferences.Owner(owner);
+        var hasAuthorityScope = entity != null && entity.IsNativeAuthority && entity.BossTargetScope &&
+            !EntityReferences.IsReplica(owner);
+        if (!hasAuthorityScope) return false;
+        var target = Target(entity, false);
+        var go = collider.gameObject;
+        var colliderIsTarget = target != null && (go == target || collider.transform.IsChildOf(target.transform));
+        return ShouldIgnoreBossTrigger(flexibleTargetingOn, resetting, hasAuthorityScope,
+            colliderIsTarget, IsLocalHeroOrChild(go));
+    }
+
     private static string ResolveBossTriggerTag(string original, FsmStateAction action, Collider2D collider) {
-        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || CoopContext.Resetting || collider == null ||
-            collider.gameObject.layer != 9) return original;
+        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || CoopContext.Resetting || collider == null)
+            return original;
         var entity = EntityReferences.Owner(action?.Fsm?.GameObject);
         if (entity == null || !entity.IsNativeAuthority || !entity.BossTargetScope ||
             EntityReferences.IsReplica(action.Fsm.GameObject)) return original;
         var target = Target(entity, false);
         if (target == null) return original;
         if (collider.gameObject == target || collider.transform.IsChildOf(target.transform)) return "Player";
-        if (IsLocalHero(collider.gameObject)) return "";
+        if (IsLocalHeroOrChild(collider.gameObject)) return "";
         return original;
     }
 
     private static bool ResolveBossTriggerCompareTag(bool original, FsmStateAction action, Collider2D collider) {
-        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || CoopContext.Resetting || collider == null ||
-            collider.gameObject.layer != 9) return original;
+        if (CoopContext.FlexibleBossTargetingOn?.Invoke() != true || CoopContext.Resetting || collider == null)
+            return original;
         var entity = EntityReferences.Owner(action?.Fsm?.GameObject);
         if (entity == null || !entity.IsNativeAuthority || !entity.BossTargetScope ||
             EntityReferences.IsReplica(action.Fsm.GameObject)) return original;
@@ -165,7 +197,7 @@ internal static class BossTargeting {
         if (target == null) return original;
         var isTarget = collider.gameObject == target || collider.transform.IsChildOf(target.transform);
         if (isTarget) return true;
-        if (IsLocalHero(collider.gameObject)) return false;
+        if (IsLocalHeroOrChild(collider.gameObject)) return false;
         return original;
     }
 
@@ -209,12 +241,16 @@ internal static class BossTargeting {
         }
     }
 
-    internal static bool IsLocalHero(GameObject go) {
+    internal static bool IsLocalHero(GameObject go) => IsLocalHeroOrChild(go);
+
+    internal static bool IsLocalHeroOrChild(GameObject go) {
         if (go == null) return false;
+        // HeroBox is a child of Knight and may be on layer 20 rather than 9.
+        // Recognize the whole local hierarchy without restricting the layer.
         var hero = HeroController.UnsafeInstance;
-        if (hero != null && go == hero.gameObject) return true;
+        if (hero != null && (go == hero.gameObject || go.transform.IsChildOf(hero.transform))) return true;
         var active = CoopContext.ActiveLocalHero?.Invoke();
-        return active != null && go == active;
+        return active != null && (go == active || go.transform.IsChildOf(active.transform));
     }
 
     internal static GameObject Resolve(GameObject original, FsmStateAction action) {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Hkmp;
 using Hkmp.Api.Client;
 using Hkmp.Api.Client.Networking;
@@ -12,6 +13,9 @@ using Hkmp.Game.Client.Save;
 using Hkmp.Util;
 using HollowConnect.Core;
 using Modding;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
@@ -70,9 +74,11 @@ public sealed partial class CoopRuntime : MonoBehaviour {
     }
     private bool takingDamage, nativeHitPlayed;
     private int damageHazard;
+    private static readonly MethodInfo HeroDieMethod = typeof(HeroController).GetMethod("Die", BindingFlags.Instance | BindingFlags.NonPublic);
     internal Func<KeyCode, bool> KeyPressed = Input.GetKeyDown;
     internal string Session = "";
     internal ushort LocalId, Selected;
+    private bool hasSelectedTeammate;
     internal uint ReleasedRound;
     internal bool Shared, ShareCharms, RescueEnabled, WarpEnabled, Down, Resetting, Returning;
     private uint sequence, downSerial, warpSerial, handledWarp;
@@ -158,6 +164,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         else return "用法：/tp <队友名>；在线队友：" + string.Join("、", available.Select(TeammateDisplayName));
 
         Selected = target;
+        hasSelectedTeammate = true;
         if (!BeginWarpRequest(target)) return "已在等待该队友的传送回复";
         return "已请求传送到队友：" + TeammateDisplayName(target);
     }
@@ -384,6 +391,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         map.Register();
         RegisterBenchwarp();
         On.HeroController.Die += OnDie;
+        IL.HeroController.TakeDamage += InterceptTakeDamageDie;
         On.HeroController.TakeDamage += TakeDamage;
         On.HealthManager.TakeDamage += ForwardLocalOomaReplicaHit;
         On.HeroController.RelinquishControl += ObservationRelinquishControl;
@@ -413,6 +421,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
     }
 
     private void OnConnect() {
+        hasSelectedTeammate = false; Selected = 0; ResetBossInvite();
         if (Observing) { api.ClientManager.Disconnect(); return; }
         CoopMod.RoomRuleRevision++;
         ResetLinkedHealth();
@@ -436,6 +445,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         Send(new Message { Kind = Kind.Hello });
     }
     private void OnDisconnect() {
+        hasSelectedTeammate = false; Selected = 0; ResetBossInvite();
         RestoreQolDreamerSkip();
         var wasObserving = Observing;
         if (wasObserving) observationOffline = true;
@@ -503,7 +513,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             RescueLimit = (int)Math.Min(999u, m.Aux);
             bossExtraHealth = m.X; bossHealthDecay = m.Y;
             CoopMod.RoomRuleRevision++;
-            Notice("协作连接已建立" + (Shared ? " · 共享进度开启" : "") + " · F3 按随机顺序传送队友 · 按住 " + CoopMod.Settings.DeathLeaderboardKey + " 查看死亡榜");
+            Notice("协作连接已建立" + (Shared ? " · 共享进度开启" : "") + " · F3 传送队友（" + CoopMod.Settings.SelectTeammateKey + " 切目标）· 按住 " + CoopMod.Settings.DeathLeaderboardKey + " 查看死亡榜");
             nextPresence = nextProgress = 0;
             progressAuditRequested = Shared;
             return;
@@ -541,6 +551,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             CancelTransitions();
             StopSpectating();
             RestoreSpectatorPeers();
+            ResetBossInvite();
             shades.Clear();
             Resetting = true; Down = false; readySent = false; Peers.Clear();
             if (observerWipe) {
@@ -731,6 +742,9 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             case Kind.RemoteEntityHit:
                 ReceiveRemoteEntityHit(m);
                 break;
+            case Kind.BossInvite:
+                ReceiveBossInvite(m);
+                break;
         }
     }
 
@@ -786,6 +800,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         shades.Synchronize();
         if (Time.unscaledTime >= nextPresence) { nextPresence = Time.unscaledTime + .1f; SendPresence(); }
         TickWarpRequest();
+        TickBossInvite();
         if (Resetting && !readySent && !changingScene && Playable && UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == retryScene) {
             Lock(true); readySent = true; Send(new Message { Kind = Kind.Ready, Scene = retryScene });
         }
@@ -795,14 +810,17 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         if (ObservationInput()) return;
         if (Down && !LinkedHealthRuleEnabled && !giveUpRequested && KeyPressed(CoopMod.Settings.GiveUpKey)) {
             RequestGiveUp();
+        } else if (!Down && HasActiveBossInvite && KeyPressed(CoopMod.Settings.GiveUpKey)) {
+            DismissActiveBossInvite();
         }
-        if (KeyPressed(KeyCode.F3)) RequestRandomTeammateWarp();
+        if (KeyPressed(KeyCode.F3)) RequestTeammateWarpShortcut();
         if (KeyPressed(CoopMod.Settings.SelectTeammateKey)) {
             var ids = Peers.Where(p => p.Value.State != null).Select(p => p.Key).OrderBy(i => i).ToArray();
             if (ids.Length > 0) {
                 var index = Array.IndexOf(ids, Selected);
                 Selected = ids[(index + 1) % ids.Length];
-                Notice("已选队友：" + Peers[Selected].State.Name);
+                hasSelectedTeammate = true;
+                ShowWarpNotice("已选传送队友：" + Peers[Selected].State.Name + "（按 F3 传送）");
             }
         }
     }
@@ -916,6 +934,25 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         if (LinkedHealthRuleEnabled && (!Playable || changingScene || SceneUtil.IsNonGameplayScene(message.Scene))) message.Aux |= 8;
         Send(message);
     }
+
+    private static void InterceptTakeDamageDie(ILContext il) {
+        if (HeroDieMethod == null) {
+            UnityEngine.Debug.LogWarning("HollowConnect could not patch HeroController.TakeDamage: HeroController.Die was not found.");
+            return;
+        }
+        var cursor = new ILCursor(il);
+        bool IsDieCall(Instruction instruction) =>
+            (instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt) &&
+            instruction.Operand is MethodReference method && method.DeclaringType.FullName == "HeroController" &&
+            method.Name == "Die" && method.Parameters.Count == 0;
+        while (cursor.TryGotoNext(MoveType.Before, IsDieCall)) {
+            cursor.Remove();
+            cursor.EmitDelegate<Func<HeroController, IEnumerator>>(InvokeHeroDie);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IEnumerator InvokeHeroDie(HeroController self) => (IEnumerator)HeroDieMethod.Invoke(self, null);
 
     private IEnumerator OnDie(On.HeroController.orig_Die orig, HeroController self) {
         if (Observing) yield break;
@@ -1535,6 +1572,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
                     ShowWarpNotice("传送加载被拒绝，已恢复原上下文"); UnityEngine.Debug.LogError(e); yield break;
                 }
                 nativeTransitionAccepted = true;
+                MarkArrivedViaTeammateWarp(m.Scene);
                 var deadline = Time.realtimeSinceStartup + 30;
                 var entered = false;
                 yield return null;
@@ -1570,6 +1608,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
                     hero.SetHazardRespawn(((UnityEngine.Component)hero).transform.position, hero.cState.facingRight); hero.ResetAirMoves();
                     RestoreWarpCamera(m.Scene, IsRadianceScene(m.Scene));
                     nativeTransitionAccepted = true;
+                MarkArrivedViaTeammateWarp(m.Scene);
                 }
                 DebugEvent(found ? "warp-complete" : "warp-no-safe-landing", found ? DebugEventSeverity.Info : DebugEventSeverity.Warning);
                 if (found) Notice("已到达队友身边");
@@ -1610,6 +1649,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
             map.DrawOverlay(style);
             if (warpNotice.Length != 0 && Time.realtimeSinceStartup < warpNoticeUntil)
                 Hkmp.Ui.Localize.Label(new Rect(0, Screen.height * .72f, Screen.width, 32), warpNotice, style);
+            DrawBossInviteBanner(style);
         }
         if (Connected && Input.GetKey(CoopMod.Settings.DeathLeaderboardKey)) {
             var width = Mathf.Min(350, Screen.width - 20);
@@ -1709,6 +1749,7 @@ public sealed partial class CoopRuntime : MonoBehaviour {
         progressPickups?.Dispose();
         mapPurchases?.Dispose();
         On.HeroController.Die -= OnDie; On.CameraController.LateUpdate -= CameraUpdate; On.GameManager.FindEntryPoint -= FindWarpEntry;
+        IL.HeroController.TakeDamage -= InterceptTakeDamageDie;
         On.HeroController.TakeDamage -= TakeDamage; ModHooks.AfterTakeDamageHook -= AfterTakeDamage;
         On.HealthManager.TakeDamage -= ForwardLocalOomaReplicaHit;
         On.HeroAudioController.PlaySound -= TrackHitSound;

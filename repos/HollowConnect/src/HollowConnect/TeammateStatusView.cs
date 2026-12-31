@@ -13,14 +13,16 @@ internal readonly struct TeammateStatusRow : IEquatable<TeammateStatusRow> {
     internal readonly int? Rtt;
     internal readonly bool Own, Down, Offline;
     internal readonly int AggroCount;
+    internal readonly bool Selected;
 
-    internal TeammateStatusRow(string name, int white, int blue, int? rtt, bool own, bool down, bool offline, int aggro = 0) {
+    internal TeammateStatusRow(string name, int white, int blue, int? rtt, bool own, bool down, bool offline, int aggro = 0, bool selected = false) {
         Name = name; White = white; Blue = blue; Rtt = rtt;
-        Own = own; Down = down; Offline = offline; AggroCount = aggro;
+        Own = own; Down = down; Offline = offline; AggroCount = aggro; Selected = selected;
     }
 
     public bool Equals(TeammateStatusRow other) => Name == other.Name && White == other.White && Blue == other.Blue &&
-        Rtt == other.Rtt && Own == other.Own && Down == other.Down && Offline == other.Offline && AggroCount == other.AggroCount;
+        Rtt == other.Rtt && Own == other.Own && Down == other.Down && Offline == other.Offline && AggroCount == other.AggroCount &&
+        Selected == other.Selected;
 }
 
 internal sealed class TeammateStatusView : IDisposable {
@@ -31,6 +33,7 @@ internal sealed class TeammateStatusView : IDisposable {
     private static readonly Color Ivory = new(.94f, .91f, .85f, 1f);
     private static readonly Color Muted = new(.76f, .76f, .73f, 1f);
     private static readonly Color Accent = new(.66f, .82f, .96f, .92f);
+    private static readonly Color SelectedAccent = new(1f, .86f, .42f, .95f);
     private static readonly Color PingBlue = new Color32(103, 141, 184, 255);
     private static readonly Color DownText = new Color32(221, 168, 152, 255);
     private static readonly Color DownLine = new Color32(166, 114, 103, 160);
@@ -90,9 +93,10 @@ internal sealed class TeammateStatusView : IDisposable {
             row.Rect.anchoredPosition = new Vector2(-column * (Width + 68), -y);
             row.Rect.sizeDelta = new Vector2(Width, height);
             y += height + RowGap;
-            if (isNew || row.Name.font != font || row.AggroLabel.font != font || row.Value.Name != value.Name) {
+            if (isNew || row.Name.font != font || row.AggroLabel.font != font || row.Value.Name != value.Name ||
+                row.Value.Selected != value.Selected || row.Value.Own != value.Own) {
                 row.Name.font = row.Ping.font = row.DownLabel.font = row.AggroLabel.font = font;
-                SetName(row.Name, value.Name);
+                SetName(row.Name, value.Selected && !value.Own ? "◆ " + value.Name : value.Name);
             }
             if (isNew || language != currentLanguage || !row.Value.Equals(value)) Apply(row, value, count);
         }
@@ -139,13 +143,15 @@ internal sealed class TeammateStatusView : IDisposable {
         row.Value = value;
         var showAggro = value.AggroCount > 0 && !value.Down && !value.Offline;
         row.AggroBadge.gameObject.SetActive(showAggro);
-        row.Background.color = showAggro ? new Color(.32f, .06f, .07f, .32f) : new Color(0, 0, 0, .18f);
+        row.Background.color = showAggro ? new Color(.32f, .06f, .07f, .32f) :
+            value.Selected && !value.Own && !value.Offline ? new Color(.24f, .20f, .06f, .26f) : new Color(0, 0, 0, .18f);
         if (showAggro) {
             var label = Hkmp.Ui.Localize.T("仇恨");
             row.AggroLabel.text = value.AggroCount == 1 ? label :
                 label + "×" + value.AggroCount.ToString(CultureInfo.InvariantCulture);
         }
-        row.Marker.gameObject.SetActive(value.Own);
+        row.Marker.gameObject.SetActive(value.Own || (value.Selected && !value.Offline));
+        row.Marker.color = value.Own ? Accent : SelectedAccent;
         row.Group.alpha = value.Offline ? .42f : 1;
         row.Name.color = value.Down ? Muted : Ivory;
         var ping = value.Offline ? null : value.Rtt;

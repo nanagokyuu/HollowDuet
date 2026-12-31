@@ -8,6 +8,8 @@ using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
 using HutongGames.PlayMaker.Actions;
 using Modding;
+using MonoMod.Cil;
+using MonoMod.RuntimeDetour;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using FindGameObject = On.HutongGames.PlayMaker.Actions.FindGameObject;
@@ -92,6 +94,7 @@ internal class EntityManager {
         }
     }
     private bool hooksRegistered, clearing;
+    private ILHook combatSpawnFlushHook;
     private int? preparedSceneHandle;
 
     public EntityManager(NetClient netClient) {
@@ -117,6 +120,21 @@ internal class EntityManager {
         LocalStoryScene.Register();
         EntityHooks.Register();
         CombatSpawns.Register();
+        try {
+            // Flush before Update captures OnUpdateEvent's invocation list.
+            // Newly registered CombatState/Presentation ticks can then publish
+            // initial snapshots in the spawn frame instead of a later frame.
+            var updateMethod = typeof(MonoBehaviourUtil).GetMethod("Update") ??
+                throw new MissingMethodException(typeof(MonoBehaviourUtil).FullName, "Update");
+            combatSpawnFlushHook = new ILHook(updateMethod, il => {
+                var cursor = new ILCursor(il);
+                cursor.EmitDelegate<System.Action>(FlushCombatSpawns);
+            });
+        } catch (Exception e) {
+            // RetryPending remains as a fallback if this HK/MonoMod build
+            // cannot detour the Unity update message.
+            Logger.Warn($"Could not install early combat spawn flush: {e.Message}");
+        }
         BossTargeting.Register();
         SpawnJarComponent.RegisterHooks();
         Entity.LifetimeEnded += RetireLifetime;
@@ -138,6 +156,9 @@ internal class EntityManager {
     public void DeregisterHooks() {
         if (!hooksRegistered) return;
         hooksRegistered = false;
+        try { combatSpawnFlushHook?.Dispose(); }
+        catch (Exception e) { Logger.Warn($"Could not remove early combat spawn flush: {e.Message}"); }
+        combatSpawnFlushHook = null;
         LocalStoryScene.Unregister();
         _bossRoom.Destroy();
         Entity.LifetimeEnded -= RetireLifetime;
@@ -447,10 +468,13 @@ internal class EntityManager {
         if (root.Object.Client != null) UnityEngine.Object.Destroy(root.Object.Client);
     }
     private float nextRetry;
+    private void FlushCombatSpawns() {
+        if (IsSceneHostDetermined) CombatSpawns.Flush();
+    }
     private void RetryPending() {
         if (!IsSceneHostDetermined) return;
-        // Native spawns must be observed each frame; batching them every
-        // 100 ms delayed attacks and rebuilt a whole burst in a single frame.
+        // Fallback when the early Update hook is unavailable. Normally the
+        // hook has already drained the queue before event invocation begins.
         CombatSpawns.Flush();
         if (Time.unscaledTime < nextRetry && !budgetDeferred) return;
         var retryReferences = Time.unscaledTime >= nextRetry;

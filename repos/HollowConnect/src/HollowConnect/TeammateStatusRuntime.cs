@@ -28,13 +28,13 @@ public sealed partial class CoopRuntime {
         departedStatus[id] = (RemoteStatus(peer, true), Now + 4);
     }
 
-    private static TeammateStatusRow RemoteStatus(Peer peer, bool departed = false, int aggro = 0) {
+    private static TeammateStatusRow RemoteStatus(Peer peer, bool departed = false, int aggro = 0, bool selected = false) {
         var state = peer.State;
         TeammateStatusData.Read(state.BossReturnScene, out var white, out var blue, out var rtt, out var fresh);
         // Legacy servers don't publish a freshness flag. Their rows can still
         // show names and the absence of a measurement.
         var offline = departed || (state.BossReturnScene.Length > 0 && !fresh) || Now - peer.Seen >= 2;
-        return new TeammateStatusRow(state.Name, white, blue, rtt, false, peer.Life is Life.Down or Life.Spectating, offline, aggro);
+        return new TeammateStatusRow(state.Name, white, blue, rtt, false, peer.Life is Life.Down or Life.Spectating, offline, aggro, selected);
     }
 
     // Report only the controlled character; the parked Knight keeps its own masks.
@@ -66,7 +66,7 @@ public sealed partial class CoopRuntime {
         foreach (var pair in Peers.OrderBy(p => p.Key)) {
             if (pair.Value.State == null) continue;
             var peerAggro = bossAggroCounts.TryGetValue(pair.Key, out var peerCount) ? peerCount : 0;
-            teammateRows.Add(RemoteStatus(pair.Value, false, peerAggro));
+            teammateRows.Add(RemoteStatus(pair.Value, false, peerAggro, hasSelectedTeammate && pair.Key == Selected));
             if (teammateRows.Count >= TeammateStatusView.MaxRows) break;
         }
         var now = Now;

@@ -252,6 +252,10 @@ internal static class GameCamerasBootstrap {
         private Transform? hkCamT;
 
         private void LateUpdate() {
+            if (HornetHudReady && HeroSwitch.HornetActive &&
+                GameCameras._instance is { hudCanvas: { } hud } && hud.transform.localScale != Vector3.zero)
+                SetHkHudVisible(false);
+
             if (!hkCamT) {
                 if (GameCameras._instance is not { } hk || !hk.mainCamera) return;
                 hkCamT = hk.mainCamera.transform;
@@ -312,6 +316,7 @@ internal static class GameCamerasBootstrap {
 
         // Scaled to zero instead of deactivated: re-activating replays HK's ~1s HUD slide-in.
         var t = hk.hudCanvas.transform;
+        if (!on) iTween.Stop(hk.hudCanvas);
         if (t.localScale != Vector3.zero) hkHudScale = t.localScale;
         if (!hk.hudCanvas.activeSelf) hk.hudCanvas.SetActive(true);
         t.localScale = on ? hkHudScale : Vector3.zero;

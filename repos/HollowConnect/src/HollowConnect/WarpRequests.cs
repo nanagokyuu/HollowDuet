@@ -58,6 +58,43 @@ public sealed partial class CoopRuntime {
         return null;
     }
 
+    internal static bool TrySelectExplicitWarpTarget(
+        ushort selected,
+        bool hasExplicitSelection,
+        IReadOnlyCollection<ushort> available,
+        out ushort target
+    ) {
+        if (hasExplicitSelection && available != null && available.Contains(selected)) {
+            target = selected;
+            return true;
+        }
+        target = 0;
+        return false;
+    }
+
+    internal string RequestTeammateWarpShortcut() {
+        if (TryAcceptActiveBossInvite(out var inviteResult)) return inviteResult;
+        var blocked = RandomTeammateWarpPrecheckMessage(
+            Connected, WarpEnabled, CanStartWarp, pendingWarp != null, out var shouldShowNotice);
+        if (blocked != null) return shouldShowNotice ? ShowAndReturnWarpNotice(blocked) : blocked;
+
+        var available = AvailableWarpTeammates().Distinct().OrderBy(id => id).ToArray();
+        if (available.Length == 0) {
+            ClearTeammateWarpSequence();
+            return ShowAndReturnWarpNotice("没有可传送的在线队友");
+        }
+        if (TrySelectExplicitWarpTarget(Selected, hasSelectedTeammate, available, out var explicitTarget)) {
+            if (!BeginWarpRequest(explicitTarget)) return ShowAndReturnWarpNotice("已在等待该队友的传送回复");
+            return ShowAndReturnWarpNotice("正在请求传送到已选队友：" + TeammateDisplayName(explicitTarget));
+        }
+        if (available.Length == 1) {
+            Selected = available[0];
+            BeginWarpRequest(available[0]);
+            return ShowAndReturnWarpNotice("正在请求传送到队友：" + TeammateDisplayName(available[0]));
+        }
+        return RequestRandomTeammateWarp();
+    }
+
     internal string RequestRandomTeammateWarp() {
         var blocked = RandomTeammateWarpPrecheckMessage(
             Connected, WarpEnabled, CanStartWarp, pendingWarp != null, out var shouldShowNotice);

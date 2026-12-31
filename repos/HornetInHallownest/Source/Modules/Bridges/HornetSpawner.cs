@@ -1,6 +1,9 @@
 extern alias Silksong;
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using HornetInHallownest.Bootstrap;
 using HornetInHallownest.Core;
 using HornetInHallownest.Save;
@@ -197,8 +200,39 @@ public sealed class HornetSpawner : ModuleBase {
         SilksongBootstrap.SetHeroCtrl(heroController!);
         heroController.OnHazardDeath += () => GameCameras.instance.cameraController.FreezeInPlace();
         heroController.OnHazardRespawn += () => {
-            var cam = GameCameras.instance.cameraController;
+            var gc = GameCameras.instance;
+            var cam = gc ? gc.cameraController : null;
+            if (!cam) return;
+
             cam.camTarget.mode = CameraTarget.TargetMode.FOLLOW_HERO;
+
+            // Hazard respawns can skip lock-area trigger exits and entries. Release stale locks, then rebuild the
+            // active scene's lock set from Hornet's actual respawn position before positioning the camera.
+            Physics2D.SyncTransforms();
+            var lockZoneListField = typeof(CameraController).GetField("lockZoneList",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (lockZoneListField?.GetValue(cam) is List<CameraLockArea> oldLocks) {
+                foreach (var area in oldLocks.ToArray())
+                    if (area) cam.ReleaseLock(area);
+            }
+
+            var hornetPos = ((UnityEngine.Component)heroController).transform.position;
+            var hornetColliders = heroController.GetComponents<Collider2D>().Where(c => c.isActiveAndEnabled).ToArray();
+            bool OverlapsHornet(CameraLockArea area) {
+                var areaColliders = area.GetComponents<Collider2D>().Where(c => c.isActiveAndEnabled).ToArray();
+                if (hornetColliders.Length == 0)
+                    return areaColliders.Any(c => c.OverlapPoint(hornetPos));
+                return areaColliders.Any(areaCollider => hornetColliders.Any(hornetCollider =>
+                    Physics2D.Distance(areaCollider, hornetCollider).isOverlapped));
+            }
+
+            var sceneName = USceneManager.GetActiveScene().name;
+            var areas = UnityApi.FindAll<CameraLockArea>(true)
+                .Where(area => area && area.isActiveAndEnabled && area.gameObject.scene.name == sceneName && OverlapsHornet(area))
+                .OrderBy(area => area.maxPriority)
+                .ToArray();
+            foreach (var area in areas) cam.LockToArea(area);
+            cam.SetMode(areas.Length > 0 ? CameraController.CameraMode.LOCKED : CameraController.CameraMode.FOLLOWING);
             cam.PositionToHero(false);
         };
 

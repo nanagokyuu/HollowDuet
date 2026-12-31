@@ -1,6 +1,7 @@
 extern alias Silksong;
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using HornetInHallownest.Core;
 using HornetInHallownest.Modules.Hkmp;
 using HornetInHallownest.Util;
@@ -220,6 +221,8 @@ public sealed class HitBridgeModule : ModuleBase {
 
 internal sealed class HkEnemyHitBridge : SHealthManager {
     private static readonly HashSet<HkEnemyHitBridge> all = [];
+    private static readonly FieldInfo? evasionByHitRemainingField = typeof(HealthManager).GetField(
+        "evasionByHitRemaining", BindingFlags.Instance | BindingFlags.NonPublic);
 
     internal IHitResponder Responder = null!;
     private NonBouncer? nonBouncer;
@@ -263,6 +266,10 @@ internal sealed class HkEnemyHitBridge : SHealthManager {
             IgnoreInvulnerable = true
         });
     }
+
+    private static bool IsOomaObject(GameObject? go) =>
+        go != null && go.name.IndexOf("Jellyfish", StringComparison.OrdinalIgnoreCase) >= 0 &&
+        go.name.IndexOf("Mega Jellyfish", StringComparison.OrdinalIgnoreCase) < 0;
 
     internal SIHit.HitResponse ForwardHit(SHitInstance si) {
         var isUnhandledAttackType = (int)si.AttackType > (int)AttackTypes.NailBeam;
@@ -310,6 +317,20 @@ internal sealed class HkEnemyHitBridge : SHealthManager {
                     hkHit.Multiplier,
                     hkHit.MagnitudeMultiplier,
                     false);
+            }
+            if (!tookDamage && hm != null && hm.gameObject.activeInHierarchy && IsOomaObject(targetGo)) {
+                forwardedToHost = HollowConnectBridge.TryForwardClientEntityHit(
+                    targetGo, hkHit.DamageDealt, (int)hkHit.AttackType, hkHit.Direction, hkHit.Multiplier,
+                    hkHit.MagnitudeMultiplier, false);
+                if (forwardedToHost) {
+                    // The host accepted this hit for a live client replica. Clear only the local replica's hit gates
+                    // and replay it once locally for vanilla feedback; the host has already received the forward.
+                    if (evasionByHitRemainingField != null) evasionByHitRemainingField.SetValue(hm, 0f);
+                    hm.isDead = false;
+                    if (hm.hp <= 0) hm.hp = 1;
+                    Responder.Hit(hkHit);
+                    tookDamage = true;
+                }
             }
         } finally {
             HitBridgeModule.ForwardedHit = prevForwardedHit;

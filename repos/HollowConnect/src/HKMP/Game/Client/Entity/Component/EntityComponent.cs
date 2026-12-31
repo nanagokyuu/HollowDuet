@@ -107,5 +107,8 @@ internal enum EntityComponentType : ushort {
     RadianceArena,
     BossCombatScope,
     EncounterSummon,
-    Presentation
+    Presentation,
+    NightmareGrimmArena,
+    MawlekTisoArena,
+    WingedNoskArena
 }

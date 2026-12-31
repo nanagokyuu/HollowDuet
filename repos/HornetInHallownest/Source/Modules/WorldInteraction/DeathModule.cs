@@ -221,6 +221,10 @@ public sealed class DeathModule : ModuleBase {
 
         SPlayerData.instance.health = 1;
         PlayerData.instance.health = 1;
+        SPlayerData.instance.healthBlue = 0;
+        PlayerData.instance.healthBlue = 0;
+        hero.UpdateBlueHealth();
+        Silksong::EventRegister.SendEvent(Silksong::EventRegisterEvents.HealthUpdate);
 
         var cs = hero.cState;
         cs.dead = false;

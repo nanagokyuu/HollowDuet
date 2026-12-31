@@ -44,6 +44,18 @@ internal static class PresentationTests {
             s.Clear();Check(s.Accept(3,1));Check(s.Accept(4,uint.MaxValue)&&s.Accept(4,0)&&!s.Accept(4,uint.MaxValue));
             var cache=new ServerEntityData();Check(cache.PresentationOrder.Accept(1,12)&&!cache.PresentationOrder.Accept(1,11));
         });
+        test("presentation takeover revision advances beyond server and client history",()=>{
+            const uint epoch=9;var server=new PresentationOrder();var client=new PresentationOrder();uint highest=0;
+            for(uint r=1;r<=50;r++){highest=r;Check(server.Accept(epoch,r)&&client.Accept(epoch,r));}
+            Check(server.Accept(epoch,51),"server should retain an in-flight revision the takeover host has not received");
+            var takeoverRevision=PresentationComponent.AdvanceRevisionForTakeover(0,highest,true);
+            Check(takeoverRevision==114,"takeover should reserve 64 revisions of in-flight headroom");
+            var first=unchecked(takeoverRevision+1);
+            Check(server.Accept(epoch,first)&&client.Accept(epoch,first),"takeover revision was rejected");
+            Check(!server.Accept(epoch,50)&&!client.Accept(epoch,50),"old host retry overwrote takeover history");
+            var fresh=new PresentationOrder();Check(PresentationComponent.AdvanceRevisionForTakeover(0,0,false)==0&&fresh.Accept(epoch,1),"fresh host must start at revision one");
+            Check(PresentationComponent.AdvanceRevisionForTakeover(200,highest,true)==264,"takeover must preserve a newer local revision");
+        });
         test("presentation aggregate budget bounds many entities and an oversized state",()=>{
             var budget=new PresentationBudget();var sent=0;
             for(var frame=0;frame<200;frame++)for(var entity=0;entity<80;entity++)if(budget.Spend(frame*.01f,300))sent+=300;

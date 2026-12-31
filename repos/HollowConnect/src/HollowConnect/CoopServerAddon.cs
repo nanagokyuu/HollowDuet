@@ -442,6 +442,28 @@ public sealed partial class CoopServerAddon : ServerAddon {
                     }
                 }
                 break;
+            case Kind.BossInvite:
+                if (!warp || party.Resetting || Party.Observer(member.Life) ||
+                    member.Life is Life.Down or Life.Spectating or Life.Returning or Life.Resetting) break;
+                if (string.IsNullOrEmpty(m.Scene) || Hkmp.Util.SceneUtil.IsNonGameplayScene(m.Scene)) break;
+                Message BuildBossInvite() => new() {
+                    Kind = Kind.BossInvite,
+                    Id = id,
+                    Serial = m.Serial,
+                    Aux = m.Aux,
+                    Scene = m.Scene,
+                    Name = member.Name,
+                    Key = m.Key ?? "",
+                    BossSequence = m.BossSequence ?? "",
+                    BossLevel = m.BossLevel,
+                    BossBindings = m.BossBindings,
+                    BossStatueKey = m.BossStatueKey ?? ""
+                };
+                foreach (var peer in party.Members.Values) {
+                    if (peer.Id == id || Party.Observer(peer.Life) || peer.Scene == m.Scene) continue;
+                    Send(peer.Id, BuildBossInvite());
+                }
+                break;
         }
     }
 

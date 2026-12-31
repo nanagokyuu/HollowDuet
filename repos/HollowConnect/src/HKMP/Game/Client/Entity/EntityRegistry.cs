@@ -15,9 +15,19 @@ namespace Hkmp.Game.Client.Entity;
 /// </summary>
 internal static class EntityRegistry {
     private static readonly HashSet<string> Reported = new();
-    internal static bool IsHazard(GameObject go) => go != null &&
-        (go.GetComponent<DamageHero>() != null ||
-         (go.GetComponent<HealthManager>() == null && go.GetComponentInChildren<DamageHero>(true) != null));
+    internal static bool IsHazard(GameObject go) {
+        if (go == null) return false;
+        // Preserve direct hazards exactly as before, including pooled templates
+        // whose DamageHero is disabled until the native spawn action runs.
+        if (go.GetComponent<DamageHero>() != null) return true;
+        // NKG's trail can have only a dormant/zero-damage DamageHero on its
+        // template, but the verified prefab is always a combat hazard.
+        if (go.name.StartsWith("Flame Trail", System.StringComparison.Ordinal)) return true;
+        if (go.GetComponent<HealthManager>() != null) return false;
+        // Never pull dormant VFX/spawn-effect children into DynamicHazard.
+        return go.GetComponentsInChildren<DamageHero>(false)
+            .Any(d => d != null && d.enabled && d.damageDealt > 0);
+    }
     internal static EntityRegistryEntry Transient(GameObject go) => new EntityRegistryEntry {
         BaseObjectName = go.name, Type = EntityType.DynamicHazard, ComponentTypes = new[] { EntityComponentType.Rotation, EntityComponentType.ZPosition }
     };

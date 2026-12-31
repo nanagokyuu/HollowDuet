@@ -122,13 +122,16 @@ public sealed partial class CoopRuntime {
                     GameManager.instance.AudioManager.ApplyMusicCue(cue, music.delayTime.Value, music.transitionTime.Value, false);
         }
         // Setup may already have hidden the HUD before the snapshot arrived.
-        var ready = intro.GetState("Knight Ready");
-        if (ready != null)
-            foreach (var send in ready.Actions.OfType<SendEventByName>().Where(a => a.sendEvent.Value == "IN")) {
-                var target = intro.Fsm.GetOwnerDefaultTarget(send.eventTarget.gameObject);
-                if (target != null && target.name == "Hud Canvas")
-                    foreach (var fsm in target.GetComponents<PlayMakerFSM>()) fsm.SendEvent("IN");
-            }
+        // Hornet's HUD owns the screen while she is active; do not wake HK's behind it.
+        if (Hkmp.CoopContext.IsHornetActive?.Invoke() != true) {
+            var ready = intro.GetState("Knight Ready");
+            if (ready != null)
+                foreach (var send in ready.Actions.OfType<SendEventByName>().Where(a => a.sendEvent.Value == "IN")) {
+                    var target = intro.Fsm.GetOwnerDefaultTarget(send.eventTarget.gameObject);
+                    if (target != null && target.name == "Hud Canvas")
+                        foreach (var fsm in target.GetComponents<PlayMakerFSM>()) fsm.SendEvent("IN");
+                }
+        }
         RestoreHeroControl();
         return true;
     }

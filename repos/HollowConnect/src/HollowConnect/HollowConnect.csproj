@@ -5,6 +5,8 @@
     <Reference Include="UnityEngine.UIModule"><HintPath>$(HollowReferences)/UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.AudioModule"><HintPath>$(HollowReferences)/UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MonoMod.RuntimeDetour"><HintPath>$(HollowReferences)/MonoMod.RuntimeDetour.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MonoMod.Utils"><HintPath>$(HollowReferences)/MonoMod.Utils.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Mono.Cecil"><HintPath>$(HollowReferences)/Mono.Cecil.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="MMHOOK_PlayMaker"><HintPath>$(HollowReferences)/MMHOOK_PlayMaker.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Assembly-CSharp-firstpass"><HintPath>$(HollowReferences)/Assembly-CSharp-firstpass.dll</HintPath><Private>false</Private></Reference>
     <InternalsVisibleTo Include="HollowConnect.Smoke" />

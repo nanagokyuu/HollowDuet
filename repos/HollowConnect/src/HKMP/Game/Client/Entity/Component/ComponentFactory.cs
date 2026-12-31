@@ -81,6 +81,12 @@ internal static class ComponentFactory {
                 return new HazardRespawnComponent(netClient, entityId, objects);
             case EntityComponentType.RadianceArena:
                 return new RadianceArenaComponent(netClient, entityId, objects);
+            case EntityComponentType.NightmareGrimmArena:
+                return new NightmareGrimmArenaComponent(netClient, entityId, objects);
+            case EntityComponentType.MawlekTisoArena:
+                return new MawlekTisoArenaComponent(netClient, entityId, objects);
+            case EntityComponentType.WingedNoskArena:
+                return new WingedNoskArenaComponent(netClient, entityId, objects);
             default:
                 throw new ArgumentOutOfRangeException(nameof(type), type, $"Could not instantiate entity component for type: {type}");
         }

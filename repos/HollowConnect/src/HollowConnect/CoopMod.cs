@@ -27,6 +27,7 @@ public sealed class Settings {
     public bool BossVictoryRescue = true;
     public bool EntryProtection = true;
     public bool AllowTeleport = true;
+    public bool AutoAcceptBossInvite = false;
     public bool VoluntaryObservation = false;
     public KeyCode ObserveKey = KeyCode.F4;
     public KeyCode SelectTeammateKey = KeyCode.F7;
@@ -75,6 +76,9 @@ public sealed partial class CoopMod : Mod, IGlobalSettings<Settings>, ILocalSett
         new IMenuMod.MenuEntry(ObservationOptionName, new[]{"关闭", "开启"}, "Beta 功能，默认关闭。开启后落地按 " + Settings.ObserveKey + " 观看同房存活队友，再按返回德特茅斯长椅并保持联机；" + Settings.SelectTeammateKey + " 切换观战队友。观战本体退出战斗，不受伤、不碰撞；无同房存活队友时自动回椅。暂停只打开菜单。", i=>Settings.VoluntaryObservation=i==1, ()=>Settings.VoluntaryObservation?1:0),
         OpacityMenuEntry(),
         new IMenuMod.MenuEntry("队友名字配色（本机）", new[]{"关闭", "开启"}, "默认开启。队友头顶名字与地图/方位颜色一致，自己保持白色；关闭后名字为白色。仅影响本机，立即生效。", i=>{ Settings.ColoredPlayerNames=i==1; Hkmp.CoopContext.RefreshPlayerVisuals(); }, ()=>Settings.ColoredPlayerNames?1:0),
+        new IMenuMod.MenuEntry("自动接受神居邀请（本机）", new[]{"关闭", "开启"},
+            "默认关闭。开启后，队友在万神殿或诸神堂发起挑战邀请且你当前空闲（不在 Boss 战中）时，自动传送加入同场挑战；关闭时仅弹窗提示，按 F3 接受。",
+            i => Settings.AutoAcceptBossInvite = i == 1, () => Settings.AutoAcceptBossInvite ? 1 : 0),
         new IMenuMod.MenuEntry("动态 Boss 血量（房主）", new[]{"关闭", "开启"}, "默认关闭，房主开房前设置。使用下方增血参数 p，N 人等效血量为 1+p+p²+…+p^(N-1)，最高十倍；60% 时两人160%、三人196%。队友设置不影响房间。", i=>Settings.BossHealthScaling=i==1, ()=>Settings.BossHealthScaling?1:0),
         new IMenuMod.MenuEntry(BossHealthParameterRow.OptionName, new[]{BossHealthParameterRow.Format(Settings.BossExtraHealthPerPlayer)}, "输入百分比，默认60，范围0–400。60 表示 p=0.6；80 时两人180%、三人244%。回车确认，开房前设置。", _=>{}, ()=>0),
         new IMenuMod.MenuEntry(TeammateStatusOptionName, new[]{"关闭", "开启"}, "默认开启。显示名字、到房间服务器的延迟和当前面具。共享血量开启时此项停用。", i => {

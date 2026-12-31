@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Hkmp.Networking.Packet;
 using HollowConnect;
 
 internal static class TeammateWarpSequenceTests {
@@ -34,6 +35,32 @@ internal static class TeammateWarpSequenceTests {
             var departed = remaining[0];
             sequence.Prepare(remaining.Skip(1));
             Check(sequence.Targets.SequenceEqual(remaining.Skip(1)) && !sequence.Targets.Contains(departed));
+        });
+        test("F3 explicit selection targets an available teammate", () => {
+            var selected = CoopRuntime.TrySelectExplicitWarpTarget(3, true, new ushort[] { 2, 3, 4 }, out var target);
+            Check(selected && target == 3);
+        });
+        test("F3 explicit selection requires an explicit choice", () => {
+            var selected = CoopRuntime.TrySelectExplicitWarpTarget(3, false, new ushort[] { 2, 3, 4 }, out var target);
+            Check(!selected && target == 0);
+        });
+        test("F3 explicit selection rejects an offline teammate", () => {
+            var selected = CoopRuntime.TrySelectExplicitWarpTarget(9, true, new ushort[] { 2, 3, 4 }, out var target);
+            Check(!selected && target == 0);
+        });
+        test("boss invite wire round-trip preserves reliable invite data", () => {
+            var source = new Message {
+                Kind = Kind.BossInvite, Id = 42, Name = "Watcher", Scene = "GG_Watcher", Key = "invite-key",
+                BossSequence = "Boss Sequence Tier 3", BossLevel = 2, BossBindings = 15,
+                BossStatueKey = "statueStateWatcher", Aux = 77, Serial = 1234
+            };
+            var packet = new Packet(); source.WriteData(packet);
+            var target = new Message(); target.ReadData(new Packet(packet.ToArray()));
+            Check(target.Kind == Kind.BossInvite && target.Id == source.Id && target.Name == source.Name &&
+                target.Scene == source.Scene && target.Key == source.Key && target.BossSequence == source.BossSequence &&
+                target.BossLevel == source.BossLevel && target.BossBindings == source.BossBindings &&
+                target.BossStatueKey == source.BossStatueKey && target.Aux == source.Aux && target.Serial == source.Serial &&
+                target.IsReliable);
         });
     }
 }

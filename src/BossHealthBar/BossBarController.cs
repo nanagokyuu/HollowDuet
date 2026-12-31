@@ -78,6 +78,7 @@ internal sealed class BossBarController : MonoBehaviour
         ["Hollow Knight Boss"] = ("空洞骑士", "The Hollow Knight"),
         ["Absolute Radiance"] = ("无上辐光", "Absolute Radiance"),
         ["Radiance"] = ("辐光", "The Radiance"),
+        ["Nightmare Grimm"] = ("梦魇之王格林", "Nightmare King Grimm"),
         ["Nightmare Grimm Boss"] = ("梦魇之王格林", "Nightmare King Grimm"),
         ["Grimm Boss"] = ("剧团团长格林", "Troupe Master Grimm"),
         ["Hornet Boss 2"] = ("大黄蜂（岗哨）", "Hornet Sentinel"),
@@ -127,6 +128,7 @@ internal sealed class BossBarController : MonoBehaviour
     private readonly List<int> removeQueue = new();
     private readonly HashSet<int> bossSceneIds = new();
     private readonly HashSet<string> bossSceneBaseNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> sceneMaxHpByBaseName = new(StringComparer.OrdinalIgnoreCase);
 
     private BossBarUI? ui;
     private int nextOrder;
@@ -157,6 +159,7 @@ internal sealed class BossBarController : MonoBehaviour
         visibleList.Clear();
         bossSceneIds.Clear();
         bossSceneBaseNames.Clear();
+        sceneMaxHpByBaseName.Clear();
         capturedBossTitle = "";
         scanTimer = 0f;
     }
@@ -326,18 +329,65 @@ internal sealed class BossBarController : MonoBehaviour
         if (tracked.TryGetValue(id, out var existing))
         {
             if (isBossSceneMember) existing.IsBossSceneMember = true;
+            RememberMaxHp(existing);
             return existing;
         }
 
+        var baseName = StripCloneSuffix(hm.gameObject.name);
         var initHp = SafeInitHp(hm);
         var curHp = Math.Max(0, hm.hp);
         var maxHp = initHp > curHp && initHp < BossBarEntry.PlaceholderHp ? initHp : Math.Max(1, curHp);
+
+        if (!string.IsNullOrEmpty(baseName))
+        {
+            var rememberedMax = sceneMaxHpByBaseName.TryGetValue(baseName, out var sceneMaxHp) ? sceneMaxHp : 0;
+            var isClone = hm.gameObject.name.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase);
+            List<int>? staleTwinIds = null;
+
+            foreach (var kv in tracked)
+            {
+                var otherHm = kv.Value.Hm;
+                if (otherHm == null || !string.Equals(
+                        StripCloneSuffix(otherHm.gameObject.name), baseName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (kv.Value.MaxHp > 0 && kv.Value.MaxHp < BossBarEntry.PlaceholderHp)
+                    rememberedMax = Math.Max(rememberedMax, kv.Value.MaxHp);
+
+                var otherIsClone = otherHm.gameObject.name.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase);
+                if (hm.gameObject.activeInHierarchy && !otherHm.gameObject.activeInHierarchy &&
+                    !kv.Value.Dead && isClone != otherIsClone)
+                {
+                    staleTwinIds ??= new List<int>();
+                    staleTwinIds.Add(kv.Key);
+                }
+            }
+
+            maxHp = Math.Max(maxHp, rememberedMax);
+            if (staleTwinIds != null)
+            {
+                for (var i = 0; i < staleTwinIds.Count; i++) tracked.Remove(staleTwinIds[i]);
+            }
+        }
+
         var journal = ExtractJournalKey(hm);
         var displayName = ResolveBossName(hm, journal);
-
         var entry = new BossBarEntry(hm, maxHp, curHp, journal, displayName, isBossSceneMember, ++nextOrder);
         tracked[id] = entry;
+        RememberMaxHp(entry);
         return entry;
+    }
+
+    private void RememberMaxHp(BossBarEntry entry)
+    {
+        var hm = entry.Hm;
+        if (hm == null || entry.MaxHp <= 0 || entry.MaxHp >= BossBarEntry.PlaceholderHp) return;
+
+        var baseName = StripCloneSuffix(hm.gameObject.name);
+        if (string.IsNullOrEmpty(baseName)) return;
+
+        sceneMaxHpByBaseName.TryGetValue(baseName, out var previousMax);
+        sceneMaxHpByBaseName[baseName] = Math.Max(previousMax, entry.MaxHp);
     }
 
     private void UpdateEntries(float dt)
@@ -376,6 +426,7 @@ internal sealed class BossBarController : MonoBehaviour
             else
             {
                 entry.SyncObservedHp(hm.hp, hm.isDead);
+                RememberMaxHp(entry);
             }
 
             entry.Tick(dt);
@@ -437,21 +488,31 @@ internal sealed class BossBarController : MonoBehaviour
     private string ResolveBossName(HealthManager hm, string journalKey)
     {
         var isZh = Language.Language.CurrentLanguage() == Language.LanguageCode.ZH;
+        var cleanObj = StripCloneSuffix(hm.gameObject.name);
 
-        // 1. Try Hollow Knight's official Journal localization (e.g. NAME_MEGA_JELLYFISH -> 乌姆).
+        // 1. Prefer known boss names, using the longest match so specific bosses beat generic substrings.
+        string? bestKey = null;
+        foreach (var kv in KnownBossNames)
+        {
+            if (cleanObj.IndexOf(kv.Key, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                (bestKey == null || kv.Key.Length > bestKey.Length))
+            {
+                bestKey = kv.Key;
+            }
+        }
+
+        if (bestKey != null)
+        {
+            var knownName = KnownBossNames[bestKey];
+            return isZh ? knownName.Zh : knownName.En;
+        }
+
+        // 2. Fall back to Hollow Knight's official Journal localization (e.g. NAME_MEGA_JELLYFISH -> 乌姆).
         if (!string.IsNullOrEmpty(journalKey))
         {
             var upper = journalKey.ToUpperInvariant();
             var localized = TryGetLocalized($"NAME_{upper}", "Journal");
             if (!string.IsNullOrEmpty(localized)) return localized;
-        }
-
-        // 2. Try known boss object name map (handles Godhome bosses whose EnemyDeathEffects lacks journal key).
-        var cleanObj = StripCloneSuffix(hm.gameObject.name);
-        foreach (var kv in KnownBossNames)
-        {
-            if (cleanObj.IndexOf(kv.Key, StringComparison.OrdinalIgnoreCase) >= 0)
-                return isZh ? kv.Value.Zh : kv.Value.En;
         }
 
         // 3. Try captured boss title if available.

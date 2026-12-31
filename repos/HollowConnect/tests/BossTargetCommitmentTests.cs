@@ -35,5 +35,13 @@ internal static class BossTargetCommitmentTests {
             var target = new Message(); target.ReadData(new Packet(packet.ToArray()));
             Check(target.Value == source.Value && target.IsReliable && target.Session == "room");
         });
+        test("boss trigger gate ignores only a non-targeted local hero in flexible authority scope", () => {
+            Check(BossTargeting.ShouldIgnoreBossTrigger(true, false, true, false, true));
+            Check(!BossTargeting.ShouldIgnoreBossTrigger(true, false, true, true, true));
+            Check(!BossTargeting.ShouldIgnoreBossTrigger(true, false, true, false, false));
+            Check(!BossTargeting.ShouldIgnoreBossTrigger(false, false, true, false, true));
+            Check(!BossTargeting.ShouldIgnoreBossTrigger(true, true, true, false, true));
+            Check(!BossTargeting.ShouldIgnoreBossTrigger(true, false, false, false, true));
+        });
     }
 }

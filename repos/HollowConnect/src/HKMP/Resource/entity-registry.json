@@ -218,7 +218,7 @@
         "type": "BroodingMawlek",
         "fsm_name": "Mawlek Control",
         "components": [
-            "ZPosition", "GravityScale", "Music"
+            "ZPosition", "GravityScale", "Music", "MawlekTisoArena"
         ],
         "children": [
             {
@@ -1205,6 +1205,13 @@
         ]
     },
     {
+        "base_object_name": "Ring ",
+        "parent_name": "Ring Holder",
+        "type": "ElderHuRing",
+        "boss_support": true,
+        "fsm_name": "Control"
+    },
+    {
         "base_object_name": "Ghost Warrior Marmu",
         "type": "Marmu",
         "fsm_name": "Control",
@@ -1398,7 +1405,7 @@
         "type": "NightmareKingGrimm",
         "fsm_name": "Control",
         "components": [
-            "Rotation", "Music"
+            "Rotation", "Music", "NightmareGrimmArena"
         ]
     },
     {
@@ -1508,7 +1515,8 @@
     {
         "base_object_name": "Hornet Nosk",
         "type": "WingedNosk",
-        "fsm_name": "Hornet Nosk"
+        "fsm_name": "Hornet Nosk",
+        "components": [ "WingedNoskArena" ]
     },
     {
         "base_object_name": "Glob Dropper",

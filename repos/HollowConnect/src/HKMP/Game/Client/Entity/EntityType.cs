@@ -248,4 +248,5 @@ internal enum EntityType {
     ColosseumMawlek,
     ColosseumMawlekArm,
     ColosseumMawlekHead,
+    ElderHuRing,
 }

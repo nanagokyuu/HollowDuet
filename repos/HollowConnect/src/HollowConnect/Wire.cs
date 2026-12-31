@@ -11,7 +11,7 @@ public enum Kind : byte { Hello, Welcome, Presence, Roster, Down, ShadeHit, Revi
     SpectateRequest, Spectating, BossSettlementReady, DamageBegin, DamageHit, DamageEnd, DamageSnapshot,
     LinkedHealthInit, LinkedHealthDelta, LinkedHealthState, LinkedHealthEnd,
     ObservationRequest, ObservationStarted, ObservationReturnRequest, ObservationReturn, ObservationReady, ObservationReturned, ObservationDenied,
-    RemoteEntityHit }
+    RemoteEntityHit, BossInvite }
 
 public static class Wire {
     // Reliable server-to-client audit request in the existing progress envelope.
